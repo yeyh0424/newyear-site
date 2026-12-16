@@ -76,6 +76,25 @@
   function resizeFx() {
     canvas.width = innerWidth;
     canvas.height = innerHeight;
+    seedSnow();
+  }
+  /* 缓雪远/近两层（与烟花共用画布、独立通道；reduce 时随静态帧点缀） */
+  let snow = [];
+  function seedSnow() {
+    snow = [];
+    const n = Math.round(canvas.width / 14);
+    for (let i = 0; i < n; i++) {
+      const near = Math.random() < 0.35;
+      snow.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: near ? 1.6 + Math.random() * 1.6 : 0.7 + Math.random() * 0.9,
+        vy: near ? 0.55 + Math.random() * 0.5 : 0.22 + Math.random() * 0.25,
+        ph: Math.random() * 6.28,
+        sw: 0.3 + Math.random() * 0.5,
+        a: near ? 0.75 : 0.4,
+      });
+    }
   }
   function paintFx(update) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -128,6 +147,19 @@
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
+    for (const f of snow) { // 缓雪（正常混合，避免加色过曝）
+      if (update) {
+        f.y += f.vy;
+        f.ph += 0.008 + f.sw * 0.006;
+        f.x += Math.sin(f.ph) * f.sw * 0.4;
+        if (f.y > canvas.height + 4) { f.y = -4; f.x = Math.random() * canvas.width; }
+        if (f.x < -6) f.x = canvas.width + 4; else if (f.x > canvas.width + 6) f.x = -4;
+      }
+      ctx.globalAlpha = f.a;
+      ctx.fillStyle = "#eef4fb";
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     if (update) sparks = sparks.filter(s => s.life > 0);
   }
   function spawnFirework() {
@@ -211,8 +243,15 @@
       '<radialGradient id="glowGrad">' +
       '<stop offset="0" stop-color="#ffcf7a" stop-opacity=".55"/><stop offset=".5" stop-color="#ffcf7a" stop-opacity=".22"/>' +
       '<stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>' +
-      '<pattern id="bricks" width="46" height="24" patternUnits="userSpaceOnUse">' +
-      '<path d="M0 0h46M0 12h46M0 24h46M23 0v12M0 12v12M46 12v12" stroke="rgba(42,9,13,.5)" stroke-width="1.3" fill="none"/></pattern>' +
+      '<linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e6f2"/></linearGradient>' +
+      '<pattern id="bricks" width="92" height="48" patternUnits="userSpaceOnUse">' +
+      '<rect x="1" y="1" width="44" height="10" fill="rgba(255,205,150,.04)"/>' +
+      '<rect x="47" y="13" width="44" height="10" fill="rgba(0,0,0,.08)"/>' +
+      '<rect x="24" y="25" width="44" height="10" fill="rgba(255,205,150,.03)"/>' +
+      '<rect x="70" y="37" width="21" height="10" fill="rgba(0,0,0,.06)"/>' +
+      '<path d="M0 0h92M0 12h92M0 24h92M0 36h92M0 48h92M23 0v12M69 0v12M46 12v12M23 24v12M69 24v12M46 36v12" stroke="rgba(42,9,13,.5)" stroke-width="1.3" fill="none"/>' +
+      '<path d="M0 1.2h92M0 25.2h92M24.2 0v12M24.2 24v12" stroke="rgba(255,205,150,.08)" stroke-width="1" fill="none"/></pattern>' +
       '</defs>';
     // 顶部飞檐（翘角 + 瓦垄 + 琉璃瓦当 + 脊顶宝珠）
     svg += '<path d="M8 78 Q210 10 412 78 L396 96 Q210 40 24 96 Z" fill="url(#roofGrad)"/>';
@@ -225,6 +264,18 @@
     }
     svg += '<circle cx="8" cy="78" r="5" fill="#d9a93c"/><circle cx="412" cy="78" r="5" fill="#d9a93c"/>';
     svg += '<circle cx="210" cy="32" r="6" fill="#f7c948"/><circle cx="210" cy="32" r="2.4" fill="#b3242a"/>';
+    // 屋顶积雪（沿脊曲线雪带 + 翘角雪团 + 宝珠雪帽 + 檐下冰凌）
+    svg += '<path d="M10 76 Q210 6 410 76 L406 81 Q210 15 14 81 Z" fill="url(#snowGrad)" opacity=".92"/>';
+    svg += '<path d="M14 81 Q210 15 406 81" fill="none" stroke="rgba(150,180,210,.4)" stroke-width="1"/>';
+    svg += '<circle cx="8" cy="56" r="2.6" fill="#eef4fb" opacity=".9"/><circle cx="412" cy="56" r="2.6" fill="#eef4fb" opacity=".9"/>';
+    svg += '<path d="M204 29 Q210 23 216 29" stroke="#eef4fb" stroke-width="2.6" fill="none" stroke-linecap="round"/>';
+    for (let i = 1; i <= 9; i++) {
+      const t = i / 10, u = 1 - t;
+      const ix = u * u * 24 + 2 * u * t * 210 + t * t * 396;
+      const iy = u * u * 96 + 2 * u * t * 40 + t * t * 96;
+      const len = 5 + (i * 7) % 5;
+      svg += '<path d="M' + (ix - 1.8).toFixed(1) + ' ' + iy.toFixed(1) + ' l1.8 ' + len + ' l1.8 -' + len + ' Z" fill="#cfe3f2" opacity=".75"/>';
+    }
     // 墙面（渐变红墙 + 砖纹 + 两侧立体暗部 + 檐下阴影 + 双重内框）
     svg += '<rect x="20" y="100" width="380" height="440" rx="10" fill="url(#wallGrad)" stroke="#d9a93c" stroke-width="3"/>';
     svg += '<rect x="22" y="102" width="376" height="436" rx="8" fill="url(#bricks)"/>';
@@ -234,9 +285,22 @@
     svg += '<rect x="38" y="118" width="344" height="404" rx="5" fill="none" stroke="rgba(255,215,140,.16)" stroke-width="1"/>';
     // 两侧对联（福启新岁 / 万事顺遂）
     const KAI = 'font-family="DFKai-SB,BiauKai,KaiTi,Microsoft JhengHei,serif"';
+    // 墙心福字菱形徽章（暗纹底，垫在灯笼阵之后）
+    svg += '<g opacity=".55">' +
+      '<rect x="158" y="253" width="104" height="104" transform="rotate(45 210 305)" fill="rgba(90,16,20,.6)" stroke="#d9a93c" stroke-width="2"/>' +
+      '<rect x="166" y="261" width="88" height="88" transform="rotate(45 210 305)" fill="none" stroke="rgba(255,233,168,.45)" stroke-width="1"/>' +
+      '<text x="210" y="328" text-anchor="middle" font-size="64" fill="#f7c948" ' + KAI + ' font-weight="bold">福</text></g>';
+    // 两侧对联（福启新岁 / 万事顺遂）+ 洒金纸纹 + 回纹内框
     svg += '<path d="M55 128 v12 M365 128 v12" stroke="#d9a93c" stroke-width="1.6"/>';
     svg += '<rect x="42" y="140" width="26" height="212" rx="4" fill="#7e181d" stroke="#d9a93c" stroke-width="1.5"/>';
     svg += '<rect x="352" y="140" width="26" height="212" rx="4" fill="#7e181d" stroke="#d9a93c" stroke-width="1.5"/>';
+    for (const sx of [42, 352]) {
+      svg += '<rect x="' + (sx + 3) + '" y="143" width="20" height="206" rx="3" fill="none" stroke="rgba(255,233,168,.4)" stroke-width=".8" stroke-dasharray="3 2.2"/>';
+      const flecks = [[6, 22], [17, 40], [9, 66], [16, 92], [7, 118], [18, 144], [8, 170], [15, 196]];
+      for (const [fx, fy] of flecks) {
+        svg += '<circle cx="' + (sx + fx) + '" cy="' + (140 + fy) + '" r="' + (fx % 2 ? 1 : .7) + '" fill="#ffe9a8" opacity=".5"/>';
+      }
+    }
     "福启新岁".split("").forEach((ch, i) => {
       svg += '<text x="55" y="' + (174 + i * 52) + '" text-anchor="middle" font-size="20" fill="#ffe9a8" ' + KAI + ' font-weight="bold">' + ch + '</text>';
     });
@@ -259,8 +323,9 @@
           ' M' + (x - 11) + ' ' + (y - 10) + ' Q' + x + ' ' + (y - 14) + ' ' + (x + 11) + ' ' + (y - 10) +
           ' M' + (x - 11) + ' ' + (y + 10) + ' Q' + x + ' ' + (y + 14) + ' ' + (x + 11) + ' ' + (y + 10) +
           '" stroke="rgba(143,29,34,.75)" stroke-width="1" fill="none"/>';
-        bodies += '<ellipse cx="' + x + '" cy="' + y + '" rx="6" ry="5" fill="#ffd98a" opacity=".35"/>';
+        bodies += '<ellipse class="wl-inner" cx="' + x + '" cy="' + y + '" rx="6" ry="5" fill="#ffd98a" opacity=".35"/>';
         bodies += '<ellipse cx="' + (x - 6) + '" cy="' + (y - 5) + '" rx="4.5" ry="6.5" fill="#ffb08a" opacity=".55"/>';
+        bodies += '<path d="M' + (x - 11) + ' ' + (y - 6) + ' Q' + (x - 7) + ' ' + (y - 13) + ' ' + (x + 1) + ' ' + (y - 12) + '" stroke="rgba(255,255,255,.45)" stroke-width="1.5" fill="none" stroke-linecap="round"/>';
         bodies += '<rect x="' + (x - 6) + '" y="' + (y + 14) + '" width="12" height="5" rx="2" fill="#f7c948" stroke="#a8781c" stroke-width=".8"/>';
         bodies += '<circle cx="' + x + '" cy="' + (y + 22) + '" r="2.2" fill="#f7c948"/>';
         bodies += '<path d="M' + x + ' ' + (y + 24) + ' v8 M' + (x - 3) + ' ' + (y + 24) + ' l-2 8 M' + (x + 3) + ' ' + (y + 24) + ' l2 8" stroke="#f7c948" stroke-width="1.3"/>';
@@ -274,10 +339,15 @@
     svg += '<circle cx="152" cy="58" r="1.8" fill="#ffe9a8"/><circle cx="268" cy="58" r="1.8" fill="#ffe9a8"/>' +
       '<circle cx="152" cy="84" r="1.8" fill="#ffe9a8"/><circle cx="268" cy="84" r="1.8" fill="#ffe9a8"/>';
     svg += '<text x="210" y="81" text-anchor="middle" font-size="26" fill="#ffe9a8" ' + KAI + ' font-weight="bold">新春祈福</text>';
-    // 台基（两级台阶 + 描金线）
-    svg += '<rect x="28" y="532" width="364" height="9" rx="3" fill="#3a0d12" stroke="rgba(217,169,60,.5)" stroke-width="1"/>';
-    svg += '<rect x="12" y="540" width="396" height="16" rx="5" fill="#2a090d"/>';
-    svg += '<path d="M18 542 h384" stroke="#d9a93c" stroke-width="2"/>';
+    svg += '<path d="M146 48 Q210 42 274 48" stroke="#eef4fb" stroke-width="4" fill="none" stroke-linecap="round" opacity=".9"/>';
+    // 台基（三级石阶 + 描金线 + 阶沿雪痕 + 石缝）
+    svg += '<rect x="28" y="528" width="364" height="8" rx="3" fill="#4a1218" stroke="rgba(217,169,60,.45)" stroke-width="1"/>';
+    svg += '<path d="M32 529.5 h356" stroke="rgba(255,220,170,.22)" stroke-width="1"/>';
+    svg += '<rect x="20" y="535" width="380" height="9" rx="3" fill="#3a0d12" stroke="rgba(217,169,60,.4)" stroke-width="1"/>';
+    svg += '<path d="M24 536.5 h372" stroke="rgba(238,244,251,.28)" stroke-width="1.4"/>';
+    svg += '<rect x="12" y="543" width="396" height="13" rx="4" fill="#2a090d"/>';
+    svg += '<path d="M18 545 h384" stroke="#d9a93c" stroke-width="2"/>';
+    svg += '<path d="M110 547 v8 M210 547 v8 M310 547 v8" stroke="rgba(0,0,0,.4)" stroke-width="1.2"/>';
     svg += "</svg>";
     return svg;
   }
@@ -285,6 +355,42 @@
 
   /* ---------- 数据与渲染 ---------- */
   const ICONS = { lantern: "🏮", redpacket: "🧧", firework: "🎆", koi: "🐟", sparkle: "✨" };
+  /* 自绘金红挂饰图标（平涂无 defs，多实例注入零渐变 ID 冲突；ICONS 保留给海报 canvas） */
+  const ORN_SVG = {
+    lantern: '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<path d="M18 2v3" stroke="#d9a93c" stroke-width="1.4"/>' +
+      '<rect x="13.5" y="5" width="9" height="3.6" rx="1.4" fill="#f7c948" stroke="#a8781c" stroke-width=".7"/>' +
+      '<ellipse cx="18" cy="17" rx="11" ry="9.6" fill="#e05a4e" stroke="#8f1d22" stroke-width="1.2"/>' +
+      '<path d="M12 8.6 Q9 17 12 25.4 M24 8.6 Q27 17 24 25.4 M18 7.4v19.2" stroke="rgba(143,29,34,.8)" stroke-width="1" fill="none"/>' +
+      '<ellipse cx="14.5" cy="13.5" rx="3.4" ry="4.6" fill="#ff9d6e" opacity=".8"/>' +
+      '<path d="M10.5 12 Q13 8.8 17 8.4" stroke="rgba(255,255,255,.5)" stroke-width="1.3" fill="none" stroke-linecap="round"/>' +
+      '<rect x="13.5" y="26.2" width="9" height="3.4" rx="1.4" fill="#f7c948" stroke="#a8781c" stroke-width=".7"/>' +
+      '<path d="M18 29.6v4 M15.4 29.6l-1.4 4 M20.6 29.6l1.4 4" stroke="#f7c948" stroke-width="1.3"/></svg>',
+    redpacket: '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<rect x="8" y="4.5" width="20" height="27" rx="3" fill="#d43a3a" stroke="#b8860b" stroke-width="1.2"/>' +
+      '<path d="M8 7.5 Q8 4.5 11 4.5 h14 Q28 4.5 28 7.5 v6 Q18 19 8 13.5 Z" fill="#b3242a"/>' +
+      '<circle cx="18" cy="15.5" r="4.6" fill="#f7c948" stroke="#a8781c" stroke-width="1"/>' +
+      '<rect x="15.9" y="13.4" width="4.2" height="4.2" transform="rotate(45 18 15.5)" fill="#b3242a"/>' +
+      '<path d="M10 22 h16" stroke="rgba(255,217,138,.35)" stroke-width="1"/>' +
+      '<circle cx="11" cy="27" r=".9" fill="#ffd98a" opacity=".8"/><circle cx="25" cy="27" r=".9" fill="#ffd98a" opacity=".8"/></svg>',
+    firework: '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<g stroke="#f7c948" stroke-width="1.7" stroke-linecap="round">' +
+      '<path d="M18 18V5.5 M18 18v12.5 M18 18H5.5 M18 18h12.5 M18 18l8.8-8.8 M18 18l-8.8 8.8 M18 18l8.8 8.8 M18 18l-8.8-8.8"/></g>' +
+      '<g fill="#ff6b5e"><circle cx="18" cy="5.5" r="1.7"/><circle cx="30.5" cy="18" r="1.7"/><circle cx="18" cy="30.5" r="1.7"/><circle cx="5.5" cy="18" r="1.7"/></g>' +
+      '<g fill="#ffe9a8"><circle cx="26.8" cy="9.2" r="1.4"/><circle cx="9.2" cy="26.8" r="1.4"/><circle cx="26.8" cy="26.8" r="1.4"/><circle cx="9.2" cy="9.2" r="1.4"/></g>' +
+      '<circle cx="18" cy="18" r="3.2" fill="#fff3d6"/><circle cx="18" cy="18" r="1.5" fill="#f7c948"/></svg>',
+    koi: '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<path d="M7 18 Q13 9.5 21 12.5 L29 7.5 L27 18 L29 28.5 L21 23.5 Q13 26.5 7 18 Z" fill="#e8604f" stroke="#a8781c" stroke-width="1"/>' +
+      '<path d="M14 13.5 Q16.5 18 14 22.5 M18.5 12.8 Q21 18 18.5 23.2" stroke="rgba(255,217,138,.75)" stroke-width="1" fill="none"/>' +
+      '<circle cx="10.8" cy="16.6" r="1.3" fill="#2a090d"/>' +
+      '<path d="M12 22.5 Q14 25 17 24.5" stroke="#8f1d22" stroke-width="1" fill="none"/>' +
+      '<circle cx="23.5" cy="15" r="1" fill="#ffe9a8" opacity=".85"/></svg>',
+    sparkle: '<svg viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<path d="M18 3.5 L21.2 14.8 L32.5 18 L21.2 21.2 L18 32.5 L14.8 21.2 L3.5 18 L14.8 14.8 Z" fill="#f7c948" stroke="#b8860b" stroke-width="1"/>' +
+      '<path d="M18 8 L19.8 16.2 L28 18 L19.8 19.8 L18 28 L16.2 19.8 L8 18 L16.2 16.2 Z" fill="#ffe9a8"/>' +
+      '<circle cx="18" cy="18" r="2" fill="#fff8e8"/>' +
+      '<path d="M28.5 6.5 l.9 2.6 2.6.9 -2.6.9 -.9 2.6 -.9-2.6 -2.6-.9 2.6-.9 Z" fill="#ffd98a"/></svg>'
+  };
   const pathMatch = location.pathname.match(/^\/t\/([A-Za-z0-9]{4,16})/);
   if (!pathMatch) { location.replace("/"); return; } // 无灯墙号一律回入口
   const treeId = pathMatch[1];
@@ -313,7 +419,7 @@
     halo.setAttribute("aria-hidden", "true");
     const icon = document.createElement("span");
     icon.className = "icon";
-    icon.textContent = ICONS[o.style] || "🧧";
+    icon.innerHTML = ORN_SVG[o.style] || ORN_SVG.redpacket;
     const tag = document.createElement("span");
     tag.className = "tag";
     tag.textContent = o.nickname;
@@ -483,6 +589,19 @@
       p.addEventListener("animationend", () => p.remove());
       envelope.appendChild(p);
     }
+    for (let i = 0; i < 8; i++) { // 红金丝带混入金粒
+      const p = document.createElement("span");
+      p.className = "env-ribbon";
+      const a = Math.random() * Math.PI * 2;
+      const d = 40 + Math.random() * 58;
+      p.style.setProperty("--dx", (Math.cos(a) * d).toFixed(1) + "px");
+      p.style.setProperty("--dy", (Math.sin(a) * d - 22).toFixed(1) + "px");
+      p.style.setProperty("--rot", ((Math.random() < 0.5 ? -1 : 1) * (180 + Math.random() * 240)).toFixed(0) + "deg");
+      p.style.background = i % 2 ? "linear-gradient(180deg,#f7c948,#d9a93c)" : "linear-gradient(180deg,#ff6b5e,#b3242a)";
+      p.style.animationDelay = (Math.random() * 0.1).toFixed(2) + "s";
+      p.addEventListener("animationend", () => p.remove());
+      envelope.appendChild(p);
+    }
   }
 
   function openLetter(o) {
@@ -490,7 +609,7 @@
       .then(r => r.json().then(j => ({ ok: r.ok, j })))
       .then(({ ok, j }) => {
         if (!ok) throw new Error(j.error || "拆开失败");
-        document.getElementById("letterIcon").textContent = ICONS[j.style] || "🧧";
+        document.getElementById("letterIcon").innerHTML = ORN_SVG[j.style] || ORN_SVG.redpacket;
         document.getElementById("letterNick").textContent = j.nickname;
         document.getElementById("letterMsg").textContent = j.message;
         document.getElementById("letterTime").textContent = fmtTime(j.createdAt) + " 挂上灯墙";
@@ -653,7 +772,7 @@
       row.className = "admin-row";
       const icon = document.createElement("span");
       icon.className = "a-icon";
-      icon.textContent = ICONS[o.style] || "🧧";
+      icon.innerHTML = ORN_SVG[o.style] || ORN_SVG.redpacket;
       const body = document.createElement("div");
       body.className = "a-body";
       const nick = document.createElement("div");
@@ -825,6 +944,17 @@
       ctx.globalAlpha = 1;
       ctx.fillStyle = "#ffe9a8"; ctx.font = "29px " + KAI; ctx.textAlign = "left";
       for (let i = 0; i < 10; i++) ctx.fillText("✦", rnd() * (W - 44), 44 + rnd() * H * .5);
+      // 雪景点缀（种子随机，细雪 + 大朵柔雪）
+      for (let i = 0; i < 90; i++) {
+        ctx.globalAlpha = .18 + rnd() * .32;
+        ctx.fillStyle = "#eef4fb";
+        ctx.beginPath(); ctx.arc(rnd() * W, rnd() * H * .8, .8 + rnd() * 1.8, 0, 7); ctx.fill();
+      }
+      for (let i = 0; i < 12; i++) {
+        ctx.globalAlpha = .12;
+        ctx.beginPath(); ctx.arc(rnd() * W, rnd() * H * .7, 3 + rnd() * 2, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
       // 静态烟花三朵（光晕 + 双层粒子 + 中心闪光）
       const fwColors = ["#f7c948", "#ff6b5e", "#ffd98a"];
       for (let f = 0; f < 3; f++) {
@@ -876,6 +1006,16 @@
       posterLantern(104, 660 + rnd() * 60, 1.15, .95);
       posterLantern(986, 560 + rnd() * 60, .85, .8);
       posterLantern(968, 980 + rnd() * 80, .6, .6);
+      // 竖排对联（墙侧下段，避开孔明灯）
+      ctx.textAlign = "center";
+      const couplets = [["福启新岁", 70, 92], ["万事顺遂", 966, 988]];
+      for (const [txt, rx, cx] of couplets) {
+        ctx.fillStyle = "rgba(126,24,29,.88)"; rr(ctx, rx, 1150, 44, 300, 8); ctx.fill();
+        ctx.strokeStyle = "rgba(217,169,60,.8)"; ctx.lineWidth = 1.6; rr(ctx, rx, 1150, 44, 300, 8); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,233,168,.35)"; ctx.lineWidth = .8; rr(ctx, rx + 4, 1154, 36, 292, 6); ctx.stroke();
+        ctx.fillStyle = "#ffe9a8"; ctx.font = "bold 34px " + KAI;
+        txt.split("").forEach((ch, i) => ctx.fillText(ch, cx, 1196 + i * 72));
+      }
       // 主人胶囊
       ctx.font = "38px " + KAI;
       const pillW = Math.min(920, ctx.measureText(data.ownerName).width + 138);
@@ -901,6 +1041,14 @@
       ctx.textAlign = "left";
       for (const s of segs) { ctx.fillStyle = s[1]; ctx.fillText(s[0], sx, 380); sx += ctx.measureText(s[0]).width; }
       ctx.shadowBlur = 0;
+      // 「福」朱文印章（微斜，题字右畔）
+      ctx.save();
+      ctx.translate(952, 300); ctx.rotate(6 * Math.PI / 180);
+      ctx.fillStyle = "#c0392b"; rr(ctx, 0, 0, 76, 76, 8); ctx.fill();
+      ctx.strokeStyle = "rgba(253,243,227,.7)"; ctx.lineWidth = 2; rr(ctx, 5, 5, 66, 66, 5); ctx.stroke();
+      ctx.fillStyle = "#fdf3e3"; ctx.font = "bold 48px " + KAI; ctx.textAlign = "center";
+      ctx.fillText("福", 38, 56);
+      ctx.restore();
       // 横幅
       ctx.textAlign = "center"; ctx.font = "38px " + KAI;
       const bt = "2027 跨年零点一起拆开";
@@ -908,18 +1056,37 @@
       ctx.fillStyle = "rgba(28,5,8,.65)"; rr(ctx, (W - bw) / 2, 428, bw, 72, 36); ctx.fill();
       ctx.strokeStyle = "rgba(255,215,140,.35)"; ctx.lineWidth = 2; rr(ctx, (W - bw) / 2, 428, bw, 72, 36); ctx.stroke();
       ctx.fillStyle = "#ffe9a8"; ctx.fillText(bt, W / 2, 477);
-      // 灯火照亮的石板地
+      // 金色分隔花纹（横幅与灯墙之间）
+      ctx.strokeStyle = "rgba(217,169,60,.7)"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(W / 2 - 170, 512); ctx.lineTo(W / 2 - 26, 512);
+      ctx.moveTo(W / 2 + 26, 512); ctx.lineTo(W / 2 + 170, 512); ctx.stroke();
+      ctx.fillStyle = "#f7c948";
+      ctx.save(); ctx.translate(W / 2, 512); ctx.rotate(Math.PI / 4); ctx.fillRect(-7, -7, 14, 14); ctx.restore();
+      ctx.fillStyle = "rgba(255,233,168,.8)";
+      ctx.beginPath(); ctx.arc(W / 2 - 170, 512, 2.4, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(W / 2 + 170, 512, 2.4, 0, 7); ctx.fill();
+      // 灯火照亮的石板地（顶沿雪痕）
       ctx.fillStyle = "#f0e2c8"; ctx.beginPath(); ctx.ellipse(W / 2, 1530, 634, 66, 0, 0, 7); ctx.fill();
-      // 灯笼墙与挂饰
+      ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(W / 2, 1528, 620, 60, 0, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+      // 灯笼墙与挂饰（SVG 图标预载，失败回退 emoji）
+      const iconImgs = {};
+      const iconsReady = Promise.all(Object.keys(ORN_SVG).map(k => new Promise(res => {
+        const im = new Image();
+        im.onload = () => { iconImgs[k] = im; res(); };
+        im.onerror = () => res();
+        im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ORN_SVG[k]);
+      })));
       const img = new Image();
-      img.onload = () => {
+      img.onload = async () => {
+        await iconsReady;
         const tx = 165, ty = 520, tw = 750, th = 1000;
         ctx.drawImage(img, tx, ty, tw, th);
         ctx.textAlign = "center";
         for (const o of data.ornaments.slice(0, POSTER_ORNAMENT_CAP)) {
           const ox = tx + tw * o.x / 100, oy = ty + th * o.y / 100;
-          ctx.font = "46px " + EMOJI;
-          ctx.fillText(ICONS[o.style] || "🧧", ox, oy);
+          if (iconImgs[o.style]) ctx.drawImage(iconImgs[o.style], ox - 23, oy - 40, 46, 46);
+          else { ctx.font = "46px " + EMOJI; ctx.fillText(ICONS[o.style] || "🧧", ox, oy); }
           ctx.font = "24px " + KAI;
           const tagW = Math.min(216, ctx.measureText(o.nickname).width + 26);
           ctx.fillStyle = "rgba(255,248,232,.95)"; rr(ctx, ox - tagW / 2, oy + 9, tagW, 36, 18); ctx.fill();
@@ -928,9 +1095,20 @@
           ctx.save(); rr(ctx, ox - tagW / 2, oy + 9, tagW, 36, 18); ctx.clip();
           ctx.fillText(o.nickname, ox, oy + 35); ctx.restore();
         }
-        // 底部卡片 + QR
+        // 底部卡片（金箔质感：顶部金晕 + 洒金点 + 渐变金顶线）+ QR
         ctx.fillStyle = "rgba(253,243,227,.97)"; rr(ctx, 58, 1556, 964, 308, 34); ctx.fill();
-        ctx.fillStyle = "#f7c948"; rr(ctx, 58, 1556, 964, 7, 3); ctx.fill();
+        const foil = ctx.createLinearGradient(0, 1556, 0, 1700);
+        foil.addColorStop(0, "rgba(247,201,72,.14)"); foil.addColorStop(1, "rgba(247,201,72,0)");
+        ctx.fillStyle = foil; rr(ctx, 58, 1556, 964, 308, 34); ctx.fill();
+        for (let i = 0; i < 26; i++) {
+          ctx.globalAlpha = .1 + rnd() * .12;
+          ctx.fillStyle = "#d9a93c";
+          ctx.beginPath(); ctx.arc(70 + rnd() * 940, 1568 + rnd() * 284, .8 + rnd() * 1.4, 0, 7); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        const topLine = ctx.createLinearGradient(58, 0, 1022, 0);
+        topLine.addColorStop(0, "#d9a93c"); topLine.addColorStop(.5, "#f7c948"); topLine.addColorStop(1, "#d9a93c");
+        ctx.fillStyle = topLine; rr(ctx, 58, 1556, 964, 7, 3); ctx.fill();
         const qr = qrcode(0, "M");
         qr.addData(location.origin + "/t/" + data.treeId);
         qr.make();
@@ -940,6 +1118,17 @@
         for (let r = 0; r < n; r++)
           for (let c = 0; c < n; c++)
             if (qr.isDark(r, c)) ctx.fillRect(qx + (c + 4) * cell, qy + (r + 4) * cell, cell + .3, cell + .3);
+        // QR 描金双框 + 四角饰件
+        ctx.strokeStyle = "#d9a93c"; ctx.lineWidth = 3;
+        ctx.strokeRect(qx - 10, qy - 10, qs + 20, qs + 20);
+        ctx.strokeStyle = "rgba(184,134,11,.5)"; ctx.lineWidth = 1;
+        ctx.strokeRect(qx - 5, qy - 5, qs + 10, qs + 10);
+        ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 3; ctx.lineCap = "round";
+        for (const [cx2, cy2, mx, my] of [[qx - 16, qy - 16, 1, 1], [qx + qs + 16, qy - 16, -1, 1], [qx - 16, qy + qs + 16, 1, -1], [qx + qs + 16, qy + qs + 16, -1, -1]]) {
+          ctx.beginPath();
+          ctx.moveTo(cx2 + 14 * mx, cy2); ctx.lineTo(cx2, cy2); ctx.lineTo(cx2, cy2 + 14 * my);
+          ctx.stroke();
+        }
         ctx.textAlign = "left";
         let fs = 44;
         const line1 = "给 " + data.ownerName + " 挂个祝福";

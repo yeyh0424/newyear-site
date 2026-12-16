@@ -14,7 +14,7 @@
 </head>
 <body>
 <div id="sky" aria-hidden="true"></div>
-<div class="moon" aria-hidden="true"></div>
+<div class="moon" aria-hidden="true"><svg class="moon-rabbit" viewBox="0 0 64 64"><g fill="#b99a5e" opacity=".3"><ellipse cx="41" cy="16" rx="3.2" ry="9" transform="rotate(14 41 16)"/><ellipse cx="33" cy="17" rx="3" ry="8.5" transform="rotate(-8 33 17)"/><circle cx="36" cy="28" r="7.5"/><ellipse cx="30" cy="42" rx="12" ry="10"/><circle cx="43" cy="45" r="3.4"/><ellipse cx="22" cy="50" rx="5" ry="3"/></g></svg></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <g id="cloudShape" fill="none" stroke="rgba(255,215,140,.4)" stroke-width="2" stroke-linecap="round">
@@ -69,11 +69,21 @@
       <path d="M0 120 V90 H30 V76 H44 V90 H70 L84 64 L98 90 H120 V80 H138 V90 H168 Q186 60 204 90 H232 V72 H248 V90 H282 L296 62 L310 90 H336 V82 H352 V90 H384 Q402 58 420 90 H448 V74 H462 V90 H492 L506 66 L520 90 H560 V120 Z" fill="#24070b"/>
       <g fill="#ffd98a" opacity=".45">
         <rect x="34" y="80" width="4" height="6"/><rect x="86" y="78" width="4" height="6"/>
-        <rect x="126" y="84" width="4" height="5"/><rect x="184" y="78" width="4" height="6"/>
-        <rect x="238" y="78" width="4" height="6"/><rect x="296" y="78" width="4" height="6"/>
-        <rect x="342" y="84" width="4" height="5"/><rect x="400" y="76" width="4" height="6"/>
-        <rect x="452" y="80" width="4" height="6"/><rect x="506" y="80" width="4" height="6"/>
+        <rect x="126" y="84" width="4" height="5"/><rect class="win" x="184" y="78" width="4" height="6"/>
+        <rect x="238" y="78" width="4" height="6"/><rect class="win" x="296" y="78" width="4" height="6"/>
+        <rect x="342" y="84" width="4" height="5"/><rect class="win" x="400" y="76" width="4" height="6"/>
+        <rect x="452" y="80" width="4" height="6"/><rect class="win" x="506" y="80" width="4" height="6"/>
       </g>
+      <g fill="#24070b">
+        <path d="M535 34 l3 9 h-6 Z"/>
+        <path d="M524 56 Q535 48 546 56 L542 60 Q535 54 528 60 Z"/>
+        <rect x="529" y="60" width="12" height="8"/>
+        <path d="M521 72 Q535 63 549 72 L545 76 Q535 69 525 76 Z"/>
+        <rect x="527" y="76" width="16" height="9"/>
+        <path d="M518 89 Q535 79 552 89 L547 93 Q535 85 523 93 Z"/>
+        <rect x="525" y="93" width="20" height="27"/>
+      </g>
+      <rect class="win" x="532" y="98" width="6" height="8" fill="#ffd98a" opacity=".5"/>
       <g fill="#e05a4e" opacity=".8">
         <circle cx="84" cy="62" r="2"/><circle cx="296" cy="60" r="2"/><circle cx="506" cy="64" r="2"/>
       </g>
