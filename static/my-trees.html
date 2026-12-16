@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>新年祝福 · 我的灯墙</title>
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏮</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card">
+    <h1>🏮 我的新年灯墙</h1>
+    <p class="auth-sub">你好，<b id="treesWho">…</b>！<br>每面灯墙独立收集祝福，封存至 2027 跨年零点一起拆开</p>
+    <div id="treeList" class="tree-list" aria-live="polite"></div>
+    <button type="button" id="newTreeBtn" class="btn-main auth-submit">➕ 再建一面灯墙</button>
+    <div class="auth-links">
+      <a href="/password">修改密码</a>
+      <button type="button" id="treesLogout" class="linklike">登出</button>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/my-trees.js?v=__V__"></script>
+</body>
+</html>

@@ -1,0 +1,903 @@
+# -*- coding: utf-8 -*-
+"""新年祝福 — 新年灯墙祝福站（标准库实现，零第三方依赖）
+仿圣诞树祝福站玩法：创建灯墙→好友免登入挂祝福→留言封存至 2027 跨年零点一起拆开。
+port 8804，仅绑 127.0.0.1，外网经 Cloudflare 命名隧道 newyear.zzurvanaes.info。
+API 形状与圣诞树站保持一致（/api/tree/、treeId），便于测试与前端逻辑复用；
+面向用户的文案统一为「灯墙」。
+"""
+import hashlib
+import hmac
+import gzip
+import json
+import os
+import random
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone, timedelta
+from html import escape as html_escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(BASE, "static")
+DATA = os.path.join(BASE, "data")
+LOGS = os.path.join(BASE, "logs")
+DB_PATH = os.path.join(DATA, "newyear.db")
+PORT = 8804
+BJT = timezone(timedelta(hours=8))
+REVEAL_AT = datetime(2027, 1, 1, 0, 0, 0, tzinfo=BJT)  # 2027 跨年零点 北京时间
+
+_db_lock = threading.Lock()
+STYLES = {"lantern", "redpacket", "firework", "koi", "sparkle"}  # 🏮🧧🎆🐟✨
+MAX_ORNAMENTS = 300          # 每面灯墙挂饰上限
+POST_COOLDOWN = 3.0          # 同 IP 提交间隔（秒）
+_last_post = {}              # ip -> monotonic
+_last_create = {}            # ip -> monotonic
+CREATE_COOLDOWN = 10.0       # 同 IP 建灯墙间隔（秒）
+ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 去掉易混淆的 I/O/0/1
+ADMIN_TTL = 7200             # 管理会话 2 小时
+ADMIN_MAX_FAILS = 8          # 同 IP 连错 8 次锁 15 分钟
+ADMIN_LOCK_SECS = 900
+_admin_fails = {}            # ip -> [count, window_start]
+ADMIN_SECRET = None          # main() 初始化，持久化于 data/admin-secret.key
+SESSION_TTL = 7 * 86400      # 账号会话 7 天
+SESSION_COOKIE = "newyear_session"
+_auth_fails = {}             # 登入爆破计数（与管理密钥分开）
+_last_register = {}          # ip -> monotonic
+REGISTER_COOLDOWN = 10.0
+ASSET_VER = None             # main() 按静态文件指纹计算，HTML 注入 ?v= 实现长缓存
+LOG_KEEP_DAYS = 30
+
+# 控制字符与双向覆盖字符（防昵称/留言视觉欺骗）；留言保留换行
+_BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
+
+
+def clean_text(s, keep_newline=False):
+    s = _BAD_CHARS.sub("", s)
+    if not keep_newline:
+        s = s.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    return s.strip()
+
+
+def compute_asset_ver():
+    h = hashlib.md5()
+    for name in sorted(os.listdir(STATIC)):
+        p = os.path.join(STATIC, name)
+        if os.path.isfile(p):
+            st = os.stat(p)
+            h.update(("%s|%d|%d" % (name, st.st_size, st.st_mtime_ns)).encode())
+    return h.hexdigest()[:12]
+
+
+def prune_rate_tables():
+    """限流/锁定表定期清理，防长期运行内存增长。"""
+    while True:
+        time.sleep(600)
+        now = time.monotonic()
+        for table, ttl in ((_last_post, POST_COOLDOWN * 4),
+                           (_last_create, CREATE_COOLDOWN * 4),
+                           (_last_register, REGISTER_COOLDOWN * 4)):
+            for ip in [k for k, v in table.items() if now - v > ttl]:
+                table.pop(ip, None)
+        wt = time.time()
+        for table in (_admin_fails, _auth_fails):
+            for ip in [k for k, v in table.items() if wt - v[1] > ADMIN_LOCK_SECS * 2]:
+                table.pop(ip, None)
+
+
+def prune_old_logs():
+    cutoff = time.time() - LOG_KEEP_DAYS * 86400
+    try:
+        for name in os.listdir(LOGS):
+            p = os.path.join(LOGS, name)
+            if name.startswith("access-") and os.path.getmtime(p) < cutoff:
+                os.remove(p)
+    except OSError:
+        pass
+
+
+def load_admin_secret():
+    path = os.path.join(DATA, "admin-secret.key")
+    if not os.path.isfile(path):
+        with open(path, "w", encoding="ascii") as f:
+            f.write(secrets.token_hex(32))
+    with open(path, encoding="ascii") as f:
+        return f.read().strip()
+
+
+def make_admin_token(tree_id):
+    exp = int(time.time()) + ADMIN_TTL
+    sig = hmac.new(ADMIN_SECRET.encode(), ("%s|%d" % (tree_id, exp)).encode(), hashlib.sha256).hexdigest()
+    return "%d.%s" % (exp, sig)
+
+
+def make_session(uid):
+    with _db_lock, db() as conn:
+        row = conn.execute("SELECT token_epoch FROM users WHERE id=?", (uid,)).fetchone()
+    epoch = row["token_epoch"] if row else 0
+    exp = int(time.time()) + SESSION_TTL
+    sig = hmac.new(ADMIN_SECRET.encode(), ("u|%d|%d|%d" % (uid, exp, epoch)).encode(), hashlib.sha256).hexdigest()
+    return "%d.%d.%s" % (uid, exp, sig)
+
+
+def check_session(value):
+    try:
+        uid_s, exp_s, sig = value.split(".", 2)
+        uid, exp = int(uid_s), int(exp_s)
+    except (ValueError, AttributeError):
+        return None
+    if exp < time.time():
+        return None
+    with _db_lock, db() as conn:
+        row = conn.execute("SELECT token_epoch FROM users WHERE id=?", (uid,)).fetchone()
+    if not row:
+        return None
+    expect = hmac.new(ADMIN_SECRET.encode(), ("u|%d|%d|%d" % (uid, exp, row["token_epoch"])).encode(), hashlib.sha256).hexdigest()
+    return uid if hmac.compare_digest(expect, sig) else None
+
+
+def register_user(nickname, password):
+    with _db_lock, db() as conn:
+        if conn.execute("SELECT 1 FROM users WHERE nickname=?", (nickname,)).fetchone():
+            return None, "该昵称已被注册，换一个或直接登入", 409
+        now = datetime.now(BJT).isoformat()
+        cur = conn.execute(
+            "INSERT INTO users (nickname,pass_hash,created_at) VALUES (?,?,?)",
+            (nickname, hash_key(password), now),
+        )
+        uid = cur.lastrowid
+    return {"uid": uid, "nickname": nickname}, None, 200
+
+
+def login_user(nickname, password, ip):
+    rec = _auth_fails.get(ip)
+    now = time.time()
+    if rec and rec[0] >= ADMIN_MAX_FAILS:
+        if now - rec[1] < ADMIN_LOCK_SECS:
+            return None, "尝试次数过多，请 15 分钟后再试", 429
+        _auth_fails.pop(ip, None)
+    with _db_lock, db() as conn:
+        u = conn.execute("SELECT * FROM users WHERE nickname=?", (nickname,)).fetchone()
+    if not u or not verify_key(u["pass_hash"], password):
+        rec = _auth_fails.setdefault(ip, [0, now])
+        if now - rec[1] > ADMIN_LOCK_SECS:
+            rec[:] = [0, now]
+        rec[0] += 1
+        time.sleep(0.4)  # 失败响应延迟，抬高爆破成本
+        return None, "昵称或密码不正确", 401
+    _auth_fails.pop(ip, None)
+    return {"uid": u["id"], "nickname": u["nickname"]}, None, 200
+
+
+def change_password(uid, old, new, ip):
+    """改密：验旧密码；成功后 token_epoch+1，全部旧会话立即失效。"""
+    if not 8 <= len(new) <= 64:
+        return None, "新密码需为 8–64 位", 400
+    rec = _auth_fails.get(ip)
+    now = time.time()
+    if rec and rec[0] >= ADMIN_MAX_FAILS:
+        if now - rec[1] < ADMIN_LOCK_SECS:
+            return None, "尝试次数过多，请 15 分钟后再试", 429
+        _auth_fails.pop(ip, None)
+    with _db_lock, db() as conn:
+        u = conn.execute("SELECT pass_hash FROM users WHERE id=?", (uid,)).fetchone()
+        if not u:
+            return None, "账号不存在", 401
+        if not verify_key(u["pass_hash"], old):
+            rec = _auth_fails.setdefault(ip, [0, now])
+            if now - rec[1] > ADMIN_LOCK_SECS:
+                rec[:] = [0, now]
+            rec[0] += 1
+            time.sleep(0.4)
+            return None, "旧密码不正确", 401
+        conn.execute(
+            "UPDATE users SET pass_hash=?, token_epoch=token_epoch+1 WHERE id=?",
+            (hash_key(new), uid),
+        )
+    _auth_fails.pop(ip, None)
+    return {"ok": True}, None, 200
+
+
+def user_trees(uid):
+    """账号名下全部灯墙（新建在前），附挂饰数。每账号可建多面。"""
+    with _db_lock, db() as conn:
+        rows = conn.execute(
+            "SELECT t.id,t.owner_name,t.created_at,"
+            " (SELECT COUNT(*) FROM ornaments o WHERE o.tree_id=t.id) AS cnt"
+            " FROM trees t WHERE t.user_id=? ORDER BY t.rowid DESC",
+            (uid,),
+        ).fetchall()
+    return [
+        {"treeId": r["id"], "ownerName": r["owner_name"],
+         "ornamentCount": r["cnt"], "createdAt": r["created_at"]}
+        for r in rows
+    ]
+
+
+def check_admin_token(tree_id, token):
+    try:
+        exp_s, sig = token.split(".", 1)
+        exp = int(exp_s)
+    except (ValueError, AttributeError):
+        return False
+    if exp < time.time():
+        return False
+    expect = hmac.new(ADMIN_SECRET.encode(), ("%s|%d" % (tree_id, exp)).encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expect, sig)
+
+
+def hash_key(key, salt=None):
+    salt = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac("sha256", key.encode("utf-8"), bytes.fromhex(salt), 100_000)
+    return salt + "$" + dk.hex()
+
+
+def verify_key(stored, key):
+    if not stored:
+        return False
+    salt, _ = stored.split("$", 1)
+    return secrets.compare_digest(stored, hash_key(key, salt))
+
+
+def create_tree(owner_name, user_id=None):
+    key = secrets.token_hex(8)  # 16 位十六进制管理密钥，仅在创建响应中出现一次
+    with _db_lock, db() as conn:
+        for _ in range(20):
+            tree_id = "".join(random.choices(ID_ALPHABET, k=8))
+            if not conn.execute("SELECT 1 FROM trees WHERE id=?", (tree_id,)).fetchone():
+                break
+        else:
+            return None, "灯墙号生成失败，请重试"
+        now = datetime.now(BJT).isoformat()
+        conn.execute(
+            "INSERT INTO trees (id,owner_name,owner_key_hash,created_at,reveal_at,user_id)"
+            " VALUES (?,?,?,?,?,?)",
+            (tree_id, owner_name, hash_key(key), now, REVEAL_AT.isoformat(), user_id),
+        )
+    return {"treeId": tree_id, "ownerKey": key, "revealAt": REVEAL_AT.isoformat()}, None
+
+
+MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".ico": "image/x-icon",
+    ".json": "application/json; charset=utf-8",
+}
+
+
+@contextmanager
+def db():
+    # 连接必须关闭：sqlite3.Connection 的 with 只提交/回滚不 close，
+    # 泄漏连接累积后 WAL 锁争用导致请求挂起（圣诞树站踩过的坑）。
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def init_db():
+    os.makedirs(DATA, exist_ok=True)
+    with _db_lock, db() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS trees (
+                id TEXT PRIMARY KEY,
+                owner_name TEXT NOT NULL,
+                owner_key_hash TEXT,
+                created_at TEXT NOT NULL,
+                reveal_at TEXT NOT NULL,
+                user_id INTEGER REFERENCES users(id)
+            );
+            CREATE TABLE IF NOT EXISTS ornaments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tree_id TEXT NOT NULL REFERENCES trees(id),
+                nickname TEXT NOT NULL,
+                message TEXT NOT NULL,
+                style TEXT NOT NULL,
+                pos_x REAL NOT NULL,
+                pos_y REAL NOT NULL,
+                created_at TEXT NOT NULL,
+                opened_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nickname TEXT NOT NULL UNIQUE,
+                pass_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                token_epoch INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_ornaments_tree ON ornaments(tree_id);
+            """
+        )
+
+
+def get_tree_public(tree_id):
+    """公开数据：绝不包含留言正文（封存机制在服务端强制）。"""
+    with _db_lock, db() as conn:
+        tree = conn.execute("SELECT * FROM trees WHERE id=?", (tree_id,)).fetchone()
+        if not tree:
+            return None
+        rows = conn.execute(
+            "SELECT id,nickname,style,pos_x,pos_y,opened_at FROM ornaments"
+            " WHERE tree_id=? ORDER BY id",
+            (tree_id,),
+        ).fetchall()
+    return {
+        "treeId": tree["id"],
+        "ownerName": tree["owner_name"],
+        "revealAt": tree["reveal_at"],
+        "serverNow": datetime.now(BJT).isoformat(),
+        "revealed": datetime.now(BJT) >= datetime.fromisoformat(tree["reveal_at"]),
+        "ornaments": [
+            {
+                "id": r["id"],
+                "nickname": r["nickname"],
+                "style": r["style"],
+                "x": r["pos_x"],
+                "y": r["pos_y"],
+                "opened": r["opened_at"] is not None,
+            }
+            for r in rows
+        ],
+    }
+
+
+def pick_position(conn, tree_id):
+    """灯墙为矩形幕布：在墙面范围内随机取点，尽量避开已有挂饰（百分比坐标）。"""
+    rows = conn.execute(
+        "SELECT pos_x,pos_y FROM ornaments WHERE tree_id=?", (tree_id,)
+    ).fetchall()
+    best, best_score = (50.0, 55.0), -1.0
+    for _ in range(60):
+        x = random.uniform(8, 92)
+        y = random.uniform(20, 88)
+        score = min(
+            ((x - r["pos_x"]) ** 2 + ((y - r["pos_y"]) * 1.4) ** 2 for r in rows),
+            default=1e9,
+        )
+        if score > best_score:
+            best, best_score = (x, y), score
+        if score > 90:
+            break
+    return round(best[0], 1), round(best[1], 1)
+
+
+def add_ornament(tree_id, nickname, message, style):
+    with _db_lock, db() as conn:
+        if not conn.execute("SELECT 1 FROM trees WHERE id=?", (tree_id,)).fetchone():
+            return None, "灯墙号不存在"
+        count = conn.execute(
+            "SELECT COUNT(*) c FROM ornaments WHERE tree_id=?", (tree_id,)
+        ).fetchone()["c"]
+        if count >= MAX_ORNAMENTS:
+            return None, "这面灯墙已经挂满啦（%d 个上限）" % MAX_ORNAMENTS
+        x, y = pick_position(conn, tree_id)
+        now = datetime.now(BJT).isoformat()
+        cur = conn.execute(
+            "INSERT INTO ornaments (tree_id,nickname,message,style,pos_x,pos_y,created_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (tree_id, nickname, message, style, x, y, now),
+        )
+        return {
+            "id": cur.lastrowid, "nickname": nickname, "style": style,
+            "x": x, "y": y, "opened": False,
+        }, None
+
+
+def open_message(tree_id, ornament_id):
+    """时间锁在服务端强制：reveal_at 之前任何人（含主人）都拿不到正文。"""
+    with _db_lock, db() as conn:
+        tree = conn.execute("SELECT * FROM trees WHERE id=?", (tree_id,)).fetchone()
+        if not tree:
+            return None, "灯墙号不存在", 404
+        row = conn.execute(
+            "SELECT * FROM ornaments WHERE id=? AND tree_id=?", (ornament_id, tree_id)
+        ).fetchone()
+        if not row:
+            return None, "挂饰不存在", 404
+        now = datetime.now(BJT)
+        if now < datetime.fromisoformat(tree["reveal_at"]):
+            return None, "留言封存中，2027 跨年零点才能拆开", 403
+        opened_at = row["opened_at"]
+        if opened_at is None:
+            opened_at = now.isoformat()
+            conn.execute("UPDATE ornaments SET opened_at=? WHERE id=?", (opened_at, row["id"]))
+        return {
+            "id": row["id"],
+            "nickname": row["nickname"],
+            "message": row["message"],
+            "style": row["style"],
+            "createdAt": row["created_at"],
+            "openedAt": opened_at,
+        }, None, 200
+
+
+def admin_login(tree_id, key, ip):
+    rec = _admin_fails.get(ip)
+    now = time.time()
+    if rec and rec[0] >= ADMIN_MAX_FAILS:
+        if now - rec[1] < ADMIN_LOCK_SECS:
+            return None, "尝试次数过多，请 15 分钟后再试", 429
+        _admin_fails.pop(ip, None)
+    with _db_lock, db() as conn:
+        tree = conn.execute("SELECT * FROM trees WHERE id=?", (tree_id,)).fetchone()
+    if not tree:
+        return None, "灯墙号不存在", 404
+    if not verify_key(tree["owner_key_hash"], key):
+        rec = _admin_fails.setdefault(ip, [0, now])
+        if now - rec[1] > ADMIN_LOCK_SECS:
+            rec[:] = [0, now]
+        rec[0] += 1
+        time.sleep(0.4)  # 失败响应延迟，抬高爆破成本
+        return None, "管理密钥不正确", 401
+    _admin_fails.pop(ip, None)
+    return {"token": make_admin_token(tree_id), "expiresIn": ADMIN_TTL}, None, 200
+
+
+def admin_messages(tree_id):
+    with _db_lock, db() as conn:
+        tree = conn.execute("SELECT * FROM trees WHERE id=?", (tree_id,)).fetchone()
+        if not tree:
+            return None, "灯墙号不存在", 404
+        revealed = datetime.now(BJT) >= datetime.fromisoformat(tree["reveal_at"])
+        rows = conn.execute(
+            "SELECT * FROM ornaments WHERE tree_id=? ORDER BY id", (tree_id,)
+        ).fetchall()
+    return {
+        "revealed": revealed,
+        "ornaments": [
+            {
+                "id": r["id"], "nickname": r["nickname"], "style": r["style"],
+                "message": r["message"] if revealed else None,
+                "opened": r["opened_at"] is not None, "createdAt": r["created_at"],
+            }
+            for r in rows
+        ],
+    }, None, 200
+
+
+def admin_open_all(tree_id):
+    with _db_lock, db() as conn:
+        tree = conn.execute("SELECT * FROM trees WHERE id=?", (tree_id,)).fetchone()
+        if not tree:
+            return None, "灯墙号不存在", 404
+        if datetime.now(BJT) < datetime.fromisoformat(tree["reveal_at"]):
+            return None, "留言仍在封存期，2027 跨年零点后才能拆开（主人也不例外）", 403
+        now = datetime.now(BJT).isoformat()
+        cur = conn.execute(
+            "UPDATE ornaments SET opened_at=? WHERE tree_id=? AND opened_at IS NULL",
+            (now, tree_id),
+        )
+    return {"openedCount": cur.rowcount}, None, 200
+
+
+def admin_rename(tree_id, owner_name):
+    with _db_lock, db() as conn:
+        cur = conn.execute("UPDATE trees SET owner_name=? WHERE id=?", (owner_name, tree_id))
+    if cur.rowcount == 0:
+        return None, "灯墙号不存在", 404
+    return {"ok": True, "ownerName": owner_name}, None, 200
+
+
+def delete_tree(tree_id):
+    """主人删整面灯墙：级联删全部挂饰，不可恢复（前端须输灯墙号双重确认）。"""
+    with _db_lock, db() as conn:
+        cur = conn.execute("DELETE FROM trees WHERE id=?", (tree_id,))
+        if cur.rowcount == 0:
+            return None, "灯墙号不存在", 404
+        conn.execute("DELETE FROM ornaments WHERE tree_id=?", (tree_id,))
+    return {"ok": True}, None, 200
+
+
+def admin_delete(tree_id, ornament_id):
+    with _db_lock, db() as conn:
+        cur = conn.execute(
+            "DELETE FROM ornaments WHERE id=? AND tree_id=?", (ornament_id, tree_id)
+        )
+    if cur.rowcount == 0:
+        return None, "挂饰不存在", 404
+    return {"ok": True}, None, 200
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "NewYearWall/1.0"
+
+    def log_message(self, fmt, *args):
+        # 访问日志按日轮转，记录隧道后的真实访客 IP
+        try:
+            day = datetime.now(BJT).strftime("%Y%m%d")
+            line = "%s %s %s\n" % (
+                datetime.now(BJT).isoformat(timespec="seconds"),
+                self._client_ip(), fmt % args,
+            )
+            with open(os.path.join(LOGS, "access-%s.log" % day), "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        extra = extra or {}
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        if "Cache-Control" not in extra:
+            self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+                             "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+            self.send_header("X-Frame-Options", "DENY")
+        if self.headers.get("X-Forwarded-Proto") == "https":
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    def _client_ip(self):
+        # 经隧道进来时 peer 恒为 127.0.0.1，取 CF 真实访客 IP
+        return (
+            self.headers.get("CF-Connecting-IP")
+            or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            or self.client_address[0]
+        )
+
+    def _session_uid(self):
+        m = re.search(r"(?:^|;\s*)%s=([^;]+)" % SESSION_COOKIE, self.headers.get("Cookie") or "")
+        return check_session(m.group(1)) if m else None
+
+    def _session_cookie(self, value, max_age):
+        parts = [
+            "%s=%s" % (SESSION_COOKIE, value), "Path=/", "HttpOnly", "SameSite=Lax",
+            "Max-Age=%d" % max_age,
+        ]
+        if self.headers.get("X-Forwarded-Proto") == "https":
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _admin_ok(self, tree_id):
+        """管理授权：旧式密钥令牌 或 账号会话且为该灯墙主人。"""
+        if check_admin_token(tree_id, self.headers.get("X-Admin-Token") or ""):
+            return True
+        uid = self._session_uid()
+        if uid is None:
+            return False
+        with _db_lock, db() as conn:
+            row = conn.execute("SELECT user_id FROM trees WHERE id=?", (tree_id,)).fetchone()
+        return bool(row and row["user_id"] == uid)
+
+    def _https_redirect(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host.endswith("zzurvanaes.info") and self.headers.get("X-Forwarded-Proto") == "http":
+            self._send(308, "", extra={"Location": "https://" + host + self.path})
+            return True
+        return False
+
+    def do_GET(self):
+        if self._https_redirect():
+            return
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            self._json(200, {"ok": True, "service": "newyear-wall", "port": PORT})
+            return
+        if path == "/api/auth/me":
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            with _db_lock, db() as conn:
+                u = conn.execute("SELECT nickname FROM users WHERE id=?", (uid,)).fetchone()
+            if not u:
+                self._json(401, {"error": "账号不存在"})
+                return
+            trees = user_trees(uid)
+            self._json(200, {"nickname": u["nickname"],
+                             "treeId": trees[0]["treeId"] if trees else None,
+                             "trees": trees})
+            return
+        m = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})", path)
+        if m:
+            data = get_tree_public(m.group(1))
+            if data is None:
+                self._json(404, {"error": "灯墙号不存在"})
+            else:
+                self._json(200, data)
+            return
+        m = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/admin/messages", path)
+        if m:
+            if not self._admin_ok(m.group(1)):
+                self._json(401, {"error": "密钥无效或会话已过期"})
+                return
+            data, err, code = admin_messages(m.group(1))
+            self._json(code, data if err is None else {"error": err})
+            return
+        m = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/ornaments/(\d+)/message", path)
+        if m:
+            data, err, code = open_message(m.group(1), int(m.group(2)))
+            if err:
+                self._json(code, {"error": err})
+            else:
+                self._json(200, data)
+            return
+        if path == "/":
+            # 入口三分支：无会话→登入注册页；有会话无墙→创建优先页；有会话有墙→我的灯墙列表
+            uid = self._session_uid()
+            if uid is not None:
+                if user_trees(uid):
+                    self._file("my-trees.html")
+                    return
+                self._file("create.html")
+                return
+            self._file("auth.html")
+            return
+        if path == "/create":
+            # 再建一面：须登入；无会话回入口
+            if self._session_uid() is None:
+                self._send(302, "", extra={"Location": "/"})
+                return
+            self._file("create.html")
+            return
+        if path == "/password":
+            if self._session_uid() is None:
+                self._send(302, "", extra={"Location": "/"})
+                return
+            self._file("password.html")
+            return
+        m = re.fullmatch(r"/t/([A-Za-z0-9]{4,16})", path)
+        if m:
+            # 分享卡片：服务端注入主人昵称与灯墙号（绝不涉及留言内容）
+            tid = m.group(1)
+            with _db_lock, db() as conn:
+                row = conn.execute("SELECT owner_name FROM trees WHERE id=?", (tid,)).fetchone()
+            og = None
+            if row:
+                og = {
+                    "title": "给「%s」的新年灯墙挂个祝福吧" % row["owner_name"],
+                    "desc": "留言封存至 2027 跨年零点一起拆开 · 灯墙号 %s · 免登入即可挂祝福" % tid,
+                    "url": "https://newyear.zzurvanaes.info/t/" + tid,
+                }
+            self._file("index.html", og=og)
+            return
+        rel = path.lstrip("/")
+        if rel.startswith("static/"):
+            rel = rel[len("static/"):]
+        self._file(rel)
+
+    def do_POST(self):
+        if self._https_redirect():
+            return
+        path = urlparse(self.path).path
+        m = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/ornaments", path)
+        is_create = path == "/api/trees"
+        m_login = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/admin/login", path)
+        m_openall = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/admin/open-all", path)
+        m_rename = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})/admin/rename", path)
+        m_reg = path == "/api/auth/register"
+        m_alogin = path == "/api/auth/login"
+        m_pwd = path == "/api/auth/password"
+        m_logout = path == "/api/auth/logout"
+        if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout):
+            self._json(404, {"error": "not found"})
+            return
+        if m_logout:
+            # 登出无需请求体，先于 body 校验处理
+            self._send(200, json.dumps({"ok": True}),
+                       extra={"Set-Cookie": self._session_cookie("", 0)})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 8192:
+            self._json(413, {"error": "请求体为空或过大"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {"error": "JSON 解析失败"})
+            return
+        ip = self._client_ip()
+        now = time.monotonic()
+        if m_reg:
+            nickname = clean_text(str(payload.get("nickname") or ""))
+            password = str(payload.get("password") or "")
+            if not 1 <= len(nickname) <= 16:
+                self._json(400, {"error": "昵称需为 1–16 个字符"})
+                return
+            if not 8 <= len(password) <= 64:
+                self._json(400, {"error": "密码需为 8–64 位"})
+                return
+            with _db_lock, db() as conn:
+                dup = conn.execute("SELECT 1 FROM users WHERE nickname=?", (nickname,)).fetchone()
+            if dup:
+                self._json(409, {"error": "该昵称已被注册，换一个或直接登入"})
+                return
+            if now - _last_register.get(ip, -1e9) < REGISTER_COOLDOWN:
+                self._json(429, {"error": "注册太频繁啦，稍等几秒再试"})
+                return
+            _last_register[ip] = now
+            data, err, code = register_user(nickname, password)
+            if err:
+                self._json(code, {"error": err})
+                return
+            self._send(200, json.dumps({"ok": True, "nickname": nickname, "treeId": None}, ensure_ascii=False),
+                       extra={"Set-Cookie": self._session_cookie(make_session(data["uid"]), SESSION_TTL)})
+            return
+        if m_alogin:
+            nickname = str(payload.get("nickname") or "").strip()
+            password = str(payload.get("password") or "")
+            data, err, code = login_user(nickname, password, ip)
+            if err:
+                self._json(code, {"error": err})
+                return
+            trees = user_trees(data["uid"])
+            self._send(200, json.dumps({"ok": True, "nickname": data["nickname"],
+                                        "treeId": trees[0]["treeId"] if trees else None}, ensure_ascii=False),
+                       extra={"Set-Cookie": self._session_cookie(make_session(data["uid"]), SESSION_TTL)})
+            return
+        if m_pwd:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            old = str(payload.get("oldPassword") or "")
+            new = str(payload.get("newPassword") or "")
+            data, err, code = change_password(uid, old, new, ip)
+            if err:
+                self._json(code, {"error": err})
+                return
+            # 改密成功：旧会话已全部失效，清客户端 Cookie，前端引导重新登入
+            self._send(200, json.dumps({"ok": True}),
+                       extra={"Set-Cookie": self._session_cookie("", 0)})
+            return
+        if m_login:
+            key = str(payload.get("key") or "").strip()
+            data, err, code = admin_login(m_login.group(1), key, ip)
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_openall:
+            if not self._admin_ok(m_openall.group(1)):
+                self._json(401, {"error": "密钥无效或会话已过期"})
+                return
+            data, err, code = admin_open_all(m_openall.group(1))
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_rename:
+            if not self._admin_ok(m_rename.group(1)):
+                self._json(401, {"error": "密钥无效或会话已过期"})
+                return
+            owner_name = clean_text(str(payload.get("ownerName") or ""))
+            if not 1 <= len(owner_name) <= 16:
+                self._json(400, {"error": "昵称需为 1–16 个字符"})
+                return
+            data, err, code = admin_rename(m_rename.group(1), owner_name)
+            self._json(code, data if err is None else {"error": err})
+            return
+        if is_create:
+            owner_name = clean_text(str(payload.get("ownerName") or ""))
+            if not 1 <= len(owner_name) <= 16:
+                self._json(400, {"error": "昵称需为 1–16 个字符"})
+                return
+            uid = self._session_uid()
+            if now - _last_create.get(ip, -1e9) < CREATE_COOLDOWN:
+                self._json(429, {"error": "建灯墙太频繁啦，稍等几秒再试"})
+                return
+            _last_create[ip] = now
+            data, err = create_tree(owner_name, uid)
+            if err:
+                self._json(500, {"error": err})
+            else:
+                self._json(200, dict(ok=True, **data))
+            return
+        nickname = clean_text(str(payload.get("nickname") or ""))
+        message = clean_text(str(payload.get("message") or ""), keep_newline=True)
+        style = str(payload.get("style") or "")
+        if not 1 <= len(nickname) <= 16:
+            self._json(400, {"error": "昵称需为 1–16 个字符"})
+            return
+        if not 1 <= len(message) <= 200:
+            self._json(400, {"error": "祝福语需为 1–200 个字符"})
+            return
+        if style not in STYLES:
+            self._json(400, {"error": "请选择有效的挂饰样式"})
+            return
+        if now - _last_post.get(ip, -1e9) < POST_COOLDOWN:
+            self._json(429, {"error": "挂得太快啦，稍等几秒再试"})
+            return
+        _last_post[ip] = now
+        ornament, err = add_ornament(m.group(1), nickname, message, style)
+        if err:
+            self._json(404 if err == "灯墙号不存在" else 403, {"error": err})
+            return
+        self._json(200, {"ok": True, "ornament": ornament})
+
+    def do_DELETE(self):
+        if self._https_redirect():
+            return
+        path = urlparse(self.path).path
+        mt = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})", path)
+        if mt:
+            if not self._admin_ok(mt.group(1)):
+                self._json(401, {"error": "密钥无效或会话已过期"})
+                return
+            data, err, code = delete_tree(mt.group(1))
+            self._json(code, data if err is None else {"error": err})
+            return
+        m = re.fullmatch(
+            r"/api/tree/([A-Za-z0-9]{4,16})/admin/ornaments/(\d+)", path
+        )
+        if not m:
+            self._json(404, {"error": "not found"})
+            return
+        if not self._admin_ok(m.group(1)):
+            self._json(401, {"error": "密钥无效或会话已过期"})
+            return
+        data, err, code = admin_delete(m.group(1), int(m.group(2)))
+        self._json(code, data if err is None else {"error": err})
+
+    def _file(self, rel, og=None):
+        full = os.path.normpath(os.path.join(STATIC, rel))
+        if not full.startswith(STATIC + os.sep) or not os.path.isfile(full):
+            self._json(404, {"error": "not found"})
+            return
+        ext = os.path.splitext(full)[1].lower()
+        with open(full, "rb") as f:
+            body = f.read()
+        ctype = MIME.get(ext, "application/octet-stream")
+        extra = {}
+        if ext == ".html":
+            # HTML 不缓存，但注入资源指纹 ?v= 让 js/css 命中长缓存
+            body = body.replace(b"__V__", (ASSET_VER or "dev").encode())
+            if rel == "index.html":
+                title = og["title"] if og else "新年祝福 · 来挂个祝福吧"
+                desc = og["desc"] if og else "创建自己的新年灯墙，收集朋友的祝福，2027 跨年零点一起拆开"
+                url = og["url"] if og else "https://newyear.zzurvanaes.info/"
+                body = (body.replace(b"__TITLE__", html_escape(title).encode())
+                            .replace(b"__OG_TITLE__", html_escape(title).encode())
+                            .replace(b"__OG_DESC__", html_escape(desc).encode())
+                            .replace(b"__OG_URL__", html_escape(url).encode()))
+        elif parse_qs(urlparse(self.path).query).get("v", [None])[0] == ASSET_VER:
+            extra["Cache-Control"] = "public, max-age=31536000, immutable"
+        if (len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+                and ctype.startswith(("text/", "application/javascript", "image/svg"))):
+            body = gzip.compress(body, 6)
+            extra["Content-Encoding"] = "gzip"
+            extra["Vary"] = "Accept-Encoding"
+        self._send(200, body, ctype, extra=extra)
+
+
+def main():
+    global ADMIN_SECRET, ASSET_VER
+    os.makedirs(LOGS, exist_ok=True)
+    init_db()
+    ADMIN_SECRET = load_admin_secret()
+    ASSET_VER = compute_asset_ver()
+    prune_old_logs()
+    threading.Thread(target=prune_rate_tables, daemon=True).start()
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print("newyear-wall listening on 127.0.0.1:%d (assets v=%s)" % (PORT, ASSET_VER), flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

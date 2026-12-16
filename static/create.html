@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>新年祝福 · 创建我的灯墙</title>
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏮</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card">
+    <h1 id="createTitle">🏮 创建我的新年灯墙</h1>
+    <p class="auth-sub">你好，<b id="createWho">…</b>！<br>第一步：创建属于你的新年灯墙</p>
+    <label class="field">灯墙上显示的主人昵称
+      <input id="createOwner" maxlength="16" placeholder="1–16 字，朋友会看到这个名字">
+    </label>
+    <button type="button" id="createGo" class="btn-main auth-submit">🏮 立即创建</button>
+    <p class="auth-note">创建后把链接发给朋友来挂祝福；留言封存至 2027 跨年零点一起拆开。<br>账号即管理身份，无需另存密钥。</p>
+    <div class="auth-links">
+      <a href="/" id="createBack" hidden>← 我的灯墙</a>
+      <a href="/password">修改密码</a>
+      <button type="button" id="createLogout" class="linklike">登出</button>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/create.js?v=__V__"></script>
+</body>
+</html>

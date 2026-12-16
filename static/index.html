@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__TITLE__</title>
+<meta property="og:title" content="__OG_TITLE__">
+<meta property="og:description" content="__OG_DESC__">
+<meta property="og:url" content="__OG_URL__">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="新年祝福">
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏮</text></svg>">
+</head>
+<body>
+<div id="sky" aria-hidden="true"></div>
+<div class="moon" aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="cloudShape" fill="none" stroke="rgba(255,215,140,.4)" stroke-width="2" stroke-linecap="round">
+      <path d="M10 46 Q10 30 26 30 Q28 14 46 16 Q56 4 72 10 Q88 2 98 14 Q114 10 120 24 Q136 24 136 38 Q136 46 126 46 Z" fill="rgba(255,225,170,.06)"/>
+      <path d="M40 34 a7 7 0 1 1 7 7"/>
+      <path d="M78 28 a7 7 0 1 1 7 7"/>
+      <path d="M142 40 h44 M152 48 h26 M160 32 h24"/>
+    </g>
+  </defs>
+</svg>
+<svg class="cloud cloud1" viewBox="0 0 200 64" aria-hidden="true"><use href="#cloudShape"/></svg>
+<svg class="cloud cloud2" viewBox="0 0 200 64" aria-hidden="true"><use href="#cloudShape"/></svg>
+<svg class="cloud cloud3" viewBox="0 0 200 64" aria-hidden="true"><use href="#cloudShape"/></svg>
+<svg class="corner" viewBox="0 0 190 170" aria-hidden="true">
+  <path d="M60 0 V34 M140 0 V58" stroke="#d9a93c" stroke-width="2.5"/>
+  <g class="hang1">
+    <rect x="48" y="32" width="24" height="7" rx="3" fill="#f7c948"/>
+    <ellipse cx="60" cy="62" rx="26" ry="24" fill="#e05a4e"/>
+    <ellipse cx="60" cy="62" rx="26" ry="24" fill="none" stroke="#b3242a" stroke-width="1.5"/>
+    <path d="M44 44 Q60 38 76 44 M44 80 Q60 86 76 80 M60 38 V86" stroke="#b3242a" stroke-width="1.4" fill="none"/>
+    <ellipse cx="52" cy="56" rx="7" ry="10" fill="#ff8a70" opacity=".55"/>
+    <rect x="50" y="84" width="20" height="6" rx="3" fill="#f7c948"/>
+    <path d="M60 90 V112" stroke="#f7c948" stroke-width="2.5"/>
+    <path d="M55 112 h10 l-2 16 h-6 Z" fill="#e05a4e"/>
+  </g>
+  <g class="hang2">
+    <rect x="130" y="56" width="20" height="6" rx="3" fill="#f7c948"/>
+    <ellipse cx="140" cy="80" rx="21" ry="19" fill="#e05a4e"/>
+    <ellipse cx="140" cy="80" rx="21" ry="19" fill="none" stroke="#b3242a" stroke-width="1.3"/>
+    <path d="M127 66 Q140 61 153 66 M127 94 Q140 99 153 94 M140 61 V99" stroke="#b3242a" stroke-width="1.2" fill="none"/>
+    <ellipse cx="134" cy="75" rx="5.5" ry="8" fill="#ff8a70" opacity=".55"/>
+    <rect x="132" y="97" width="16" height="5" rx="2.5" fill="#f7c948"/>
+    <path d="M140 102 V120" stroke="#f7c948" stroke-width="2"/>
+    <path d="M136 120 h8 l-1.6 13 h-4.8 Z" fill="#e05a4e"/>
+  </g>
+</svg>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<main class="scene">
+  <header class="owner-pill">
+    <span class="avatar">🧧</span>
+    <span id="ownerName">…</span>
+  </header>
+
+  <h1 class="title">来给我的新年灯墙<br><em>挂个祝福</em>吧</h1>
+
+  <div class="banner" id="banner">2027 跨年零点一起拆开</div>
+  <button type="button" id="retryBtn" class="retry-btn" hidden>🔄 加载失败，点击重试</button>
+
+  <div class="stage">
+    <svg class="skyline" viewBox="0 0 560 120" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+      <path d="M0 120 V90 H30 V76 H44 V90 H70 L84 64 L98 90 H120 V80 H138 V90 H168 Q186 60 204 90 H232 V72 H248 V90 H282 L296 62 L310 90 H336 V82 H352 V90 H384 Q402 58 420 90 H448 V74 H462 V90 H492 L506 66 L520 90 H560 V120 Z" fill="#24070b"/>
+      <g fill="#ffd98a" opacity=".45">
+        <rect x="34" y="80" width="4" height="6"/><rect x="86" y="78" width="4" height="6"/>
+        <rect x="126" y="84" width="4" height="5"/><rect x="184" y="78" width="4" height="6"/>
+        <rect x="238" y="78" width="4" height="6"/><rect x="296" y="78" width="4" height="6"/>
+        <rect x="342" y="84" width="4" height="5"/><rect x="400" y="76" width="4" height="6"/>
+        <rect x="452" y="80" width="4" height="6"/><rect x="506" y="80" width="4" height="6"/>
+      </g>
+      <g fill="#e05a4e" opacity=".8">
+        <circle cx="84" cy="62" r="2"/><circle cx="296" cy="60" r="2"/><circle cx="506" cy="64" r="2"/>
+      </g>
+    </svg>
+    <svg class="house house-left" viewBox="0 0 200 260" aria-hidden="true">
+      <path d="M30 96 Q100 66 170 96 L178 110 Q100 84 22 110 Z" fill="#2a090d"/>
+      <path d="M22 110 Q100 84 178 110 L172 118 Q100 94 28 118 Z" fill="#d9a93c" opacity=".8"/>
+      <rect x="48" y="118" width="104" height="52" fill="#3a0d12"/>
+      <path d="M40 170 Q100 146 160 170 L168 182 Q100 160 32 182 Z" fill="#2a090d"/>
+      <rect x="58" y="182" width="84" height="78" fill="#3a0d12"/>
+      <circle cx="87" cy="215" r="17" fill="#ffd98a" opacity=".14"/>
+      <circle cx="119" cy="215" r="17" fill="#ffd98a" opacity=".12"/>
+      <rect x="76" y="200" width="22" height="30" rx="3" fill="#ffd98a" opacity=".9"/>
+      <rect x="108" y="200" width="22" height="30" rx="3" fill="#ffd98a" opacity=".75"/>
+      <path d="M87 200 v30 M76 215 h22 M119 200 v30 M108 215 h22" stroke="#8f4a1c" stroke-width="1.2" opacity=".85"/>
+      <circle cx="100" cy="136" r="9" fill="#e05a4e"/>
+      <rect x="97" y="124" width="6" height="4" fill="#f7c948"/>
+      <path d="M30 260 h140" stroke="#f0e2c8" stroke-width="10" stroke-linecap="round"/>
+    </svg>
+    <svg class="house house-right" viewBox="0 0 200 260" aria-hidden="true">
+      <path d="M170 86 Q100 56 30 86 L22 100 Q100 74 178 100 Z" fill="#2a090d"/>
+      <path d="M22 100 Q100 74 178 100 L172 108 Q100 84 28 108 Z" fill="#d9a93c" opacity=".8"/>
+      <rect x="48" y="108" width="104" height="56" fill="#3a0d12"/>
+      <path d="M160 164 Q100 140 40 164 L32 176 Q100 154 168 176 Z" fill="#2a090d"/>
+      <rect x="58" y="176" width="84" height="84" fill="#3a0d12"/>
+      <circle cx="85" cy="212" r="17" fill="#ffd98a" opacity=".12"/>
+      <circle cx="117" cy="212" r="17" fill="#ffd98a" opacity=".14"/>
+      <rect x="74" y="196" width="22" height="32" rx="3" fill="#ffd98a" opacity=".8"/>
+      <rect x="106" y="196" width="22" height="32" rx="3" fill="#ffd98a" opacity=".9"/>
+      <path d="M85 196 v32 M74 212 h22 M117 196 v32 M106 212 h22" stroke="#8f4a1c" stroke-width="1.2" opacity=".85"/>
+      <circle cx="100" cy="128" r="9" fill="#e05a4e"/>
+      <rect x="97" y="116" width="6" height="4" fill="#f7c948"/>
+      <path d="M30 260 h140" stroke="#f0e2c8" stroke-width="10" stroke-linecap="round"/>
+    </svg>
+
+    <div class="tree-wrap" id="treeWrap">
+      <div id="treeSvg"></div>
+      <div id="ornaments"></div>
+    </div>
+    <div class="ground" aria-hidden="true"></div>
+  </div>
+
+  <section class="card">
+    <div class="card-title">给 <b id="ownerName2">…</b> 挂个祝福</div>
+    <p class="card-sub">留言先保密，跨年零点再拆开</p>
+    <p class="card-id">灯墙号 <span id="treeId">…</span></p>
+    <button class="hang-btn" id="hangBtn">🧧 挂个祝福</button>
+    <div class="card-row">
+      <button class="share-btn" id="shareBtn">🔗 复制分享链接</button>
+      <button class="share-btn" id="posterBtn">🖼 生成分享海报</button>
+    </div>
+  </section>
+
+  <div class="footer-links">
+    <button class="create-link" id="createBtn">🏮 创建我自己的灯墙</button>
+    <button class="create-link" id="adminBtn">🔑 管理我的灯墙</button>
+    <button class="create-link" id="icsBtn">📅 提醒我拆信</button>
+    <button class="create-link" id="logoutBtn" hidden>🚪 登出</button>
+  </div>
+</main>
+
+<div id="adminOverlay" class="overlay" hidden>
+  <div class="modal admin-modal" role="dialog" aria-modal="true" aria-label="管理我的灯墙">
+    <div id="adminLogin">
+      <h2>🔑 管理我的灯墙</h2>
+      <label class="field">管理密钥
+        <input id="adminKeyInput" maxlength="32" placeholder="创建灯墙时发放的 16 位密钥">
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="adminCancel" class="btn-ghost">取消</button>
+        <button type="button" id="adminLoginBtn" class="btn-main">进入管理</button>
+      </div>
+    </div>
+    <div id="adminPanel" hidden>
+      <h2>🏮 灯墙管理</h2>
+      <p id="adminStatus" class="create-note"></p>
+      <div class="rename-row">
+        <input id="renameInput" maxlength="16" placeholder="新的主人昵称（1–16 字）" aria-label="新的主人昵称">
+        <button type="button" id="renameBtn" class="btn-ghost rename-btn">✏️ 改名</button>
+      </div>
+      <button type="button" id="openAllBtn" class="btn-main admin-openall" hidden>🧧 一键全拆</button>
+      <div id="adminList" class="admin-list"></div>
+      <div class="modal-actions">
+        <button type="button" id="adminClose" class="btn-ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="createOverlay" class="overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="创建新年灯墙">
+    <div id="createForm">
+      <h2>🏮 创建我的新年灯墙</h2>
+      <label class="field">你的昵称
+        <input id="createNick" maxlength="16" placeholder="灯墙上显示的名字（1–16 字）">
+      </label>
+      <p class="create-note">创建后获得专属灯墙号，把链接发给朋友来挂祝福；所有留言封存到 2027 跨年零点一起拆开。</p>
+      <div class="modal-actions">
+        <button type="button" id="createCancel" class="btn-ghost">取消</button>
+        <button type="button" id="createSubmit" class="btn-main">创建 🏮</button>
+      </div>
+    </div>
+    <div id="createResult" hidden>
+      <h2>🎉 创建成功</h2>
+      <p class="result-label">你的灯墙号</p>
+      <p class="result-treeid" id="resultTreeId"></p>
+      <div class="key-box">
+        <p class="key-title">🔑 管理密钥（仅显示这一次，请立即保存）</p>
+        <p class="key-value" id="resultKey"></p>
+        <button type="button" id="copyKeyBtn" class="btn-ghost key-copy">复制密钥</button>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="copyLinkBtn" class="btn-ghost">复制分享链接</button>
+        <button type="button" id="enterTreeBtn" class="btn-main">进入我的灯墙 →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="overlay" class="overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="挂个祝福">
+    <h2>🧧 挂个祝福</h2>
+    <label class="field">你的昵称
+      <input id="nickInput" maxlength="16" placeholder="挂饰上显示的名字（1–16 字）">
+    </label>
+    <label class="field">祝福语
+      <textarea id="msgInput" maxlength="200" rows="3" placeholder="写下祝福，封存到 2027 跨年零点才能拆开（1–200 字）"></textarea>
+    </label>
+    <div class="field">选个挂饰</div>
+    <div class="style-picker" id="stylePicker">
+      <button type="button" data-style="lantern" class="picked" title="灯笼">🏮</button>
+      <button type="button" data-style="redpacket" title="红包">🧧</button>
+      <button type="button" data-style="firework" title="烟花">🎆</button>
+      <button type="button" data-style="koi" title="锦鲤">🐟</button>
+      <button type="button" data-style="sparkle" title="星光">✨</button>
+    </div>
+    <div class="modal-actions">
+      <button type="button" id="cancelBtn" class="btn-ghost">取消</button>
+      <button type="button" id="submitBtn" class="btn-main">挂上灯墙 🧧</button>
+    </div>
+  </div>
+</div>
+
+<div id="letterOverlay" class="overlay" hidden>
+  <div class="letter-modal" role="dialog" aria-modal="true" aria-label="拆开祝福">
+    <div class="envelope" id="envelope">
+      <div class="env-back"></div>
+      <div class="env-letter">
+        <div class="letter-head"><span id="letterIcon"></span> <b id="letterNick"></b></div>
+        <p id="letterMsg"></p>
+        <p class="letter-time" id="letterTime"></p>
+      </div>
+      <div class="env-front"></div>
+      <div class="env-flap"></div>
+      <div class="env-seal">福</div>
+    </div>
+    <p class="letter-hint" id="letterHint">点击红包拆开祝福</p>
+    <button type="button" class="btn-ghost letter-close" id="letterClose">关闭</button>
+  </div>
+</div>
+
+<div id="posterOverlay" class="overlay" hidden>
+  <div class="poster-modal" role="dialog" aria-modal="true" aria-label="分享海报">
+    <img id="posterImg" alt="新年祝福分享海报">
+    <p class="poster-hint">手机长按图片可保存 · 电脑点下方按钮下载</p>
+    <div class="modal-actions">
+      <button type="button" id="posterClose" class="btn-ghost">关闭</button>
+      <a id="posterDownload" class="btn-main poster-dl" download>下载 PNG</a>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/qrcode.js?v=__V__"></script>
+<script src="/app.js?v=__V__"></script>
+</body>
+</html>
