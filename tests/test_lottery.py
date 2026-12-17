@@ -254,6 +254,33 @@ def main():
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
               and "/api/lottery/qr/" in js, s)
 
+        # 一键清场脚本（仅在临时实例内跑，绝不触碰生产）
+        shutil.copy(os.path.join(ROOT, "reset_lottery.py"), tmp)
+        r = subprocess.run([sys.executable, "-X", "utf8", "reset_lottery.py", "--yes"],
+                           cwd=tmp, env=env, capture_output=True, timeout=60)
+        check("reset-script-ok", r.returncode == 0, r.stdout.decode(errors="replace")[-300:])
+        conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+        try:
+            e = conn.execute("SELECT COUNT(*) FROM lottery_entries").fetchone()[0]
+            sp = conn.execute("SELECT COUNT(*) FROM lottery_spins").fetchone()[0]
+            q = conn.execute("SELECT COUNT(*) FROM users WHERE alipay_qr IS NOT NULL").fetchone()[0]
+        finally:
+            conn.close()
+        check("reset-tables-empty", e == 0 and sp == 0 and q == 0, (e, sp, q))
+        check("reset-files-archived", not os.listdir(os.path.join(tmp, "data", "uploads")))
+        ok_arc = ok_snap = False
+        backups = os.listdir(os.path.join(tmp, "data", "backups"))
+        if len(backups) == 1:
+            bdir = os.path.join(tmp, "data", "backups", backups[0])
+            ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 4
+            with open(os.path.join(bdir, "snapshot.json"), encoding="utf-8") as f:
+                snap = json.load(f)
+            ok_snap = len(snap["entries"]) == 4 and len(snap["spins"]) == 3
+        check("reset-backup", ok_arc and ok_snap, backups)
+        s, b, _ = req("GET", "/api/lottery")
+        check("reset-state-zero", s == 200 and b["entryCount"] == 0
+              and b["spinCount"] == 0 and b["results"] == [], b)
+
         # 概率分布（直接调纯函数 2 万次，±2% 容差）
         sys.path.insert(0, tmp)
         import server as srv

@@ -52,10 +52,22 @@ python server.py
 
 ## 🧪 测试
 
-`tests/` 共 **125 项**通过：smoke 19 + admin 24 + auth 26 + hardening 12 + **lottery 44**（注册登入 / 建墙 / 挂祝福 / 跨年时间锁 / 改密失效 / 删墙级联 / OG 卡片 / gzip / CSP / 限速锁定 / 收款码上传校验·撤回·每人一次 spin·站长台账·**管理台鉴权门 302**·**2 万次概率分布 ±2%**）。
+`tests/` 共 **130 项**通过：smoke 19 + admin 24 + auth 26 + hardening 12 + **lottery 49**（注册登入 / 建墙 / 挂祝福 / 跨年时间锁 / 改密失效 / 删墙级联 / OG 卡片 / gzip / CSP / 限速锁定 / 收款码上传校验·撤回·每人一次 spin·站长台账·**管理台鉴权门 302**·**一键清场脚本**·**2 万次概率分布 ±2%**）。
 
 > 测试使用一次性帐号；**每套之间建议重启服务**清除内存态 IP 冷却 / 锁定表。
 > `test_lottery.py` 在临时目录起独立实例（port 8814，全新数据库），**不触碰生产抽奖状态**，跑完自清理。
+
+## 🧹 活动清场工具
+
+正式上线前一键清空全部抽奖数据（**帐号 / 灯墙 / 祝福留言不动**）：
+
+```bash
+python -X utf8 reset_lottery.py          # 交互输入 YES 确认后清空
+python -X utf8 reset_lottery.py --yes    # 免确认（自动化）
+python -X utf8 reset_lottery.py --yes --purge  # 连收款码图永久删除
+```
+
+Windows 可直接双击 `reset-lottery.bat`。安全设计：清空前自动把记录快照成 JSON、收款码图**归档**到 `data/backups/lottery-clear-<时间戳>/`（可回滚；`--purge` 才永久删图）；非交互环境未输 YES 一律取消不动数据；SQLite WAL 下服务运行中可直接执行，**无需重启**。
 
 ## 🔒 安全说明
 
