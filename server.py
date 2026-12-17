@@ -875,6 +875,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._file("password.html")
             return
+        if path == "/lottery/admin":
+            # 站长专属管理页：收款码大图 + 昵称 + 中奖金额；非站长一律回转盘页
+            uid = self._session_uid()
+            with _db_lock, db() as conn:
+                ok = _is_site_admin(conn, uid)
+            if not ok:
+                self._send(302, "", extra={"Location": "/lottery"})
+                return
+            self._file("lottery-admin.html")
+            return
         if path == "/lottery":
             self._file("lottery.html")
             return

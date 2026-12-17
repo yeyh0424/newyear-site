@@ -71,6 +71,24 @@ def spin(cookie):
     return req("POST", "/api/lottery/spin", {}, cookie=cookie)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def page(path, cookie=None):
+    """取页面且不跟随重定向（用于断言 302 鉴权门）。"""
+    r = urllib.request.Request(BASE + path)
+    if cookie:
+        r.add_header("Cookie", cookie)
+    opener = urllib.request.build_opener(NoRedirect())
+    try:
+        resp = opener.open(r, timeout=10)
+        return resp.status, resp.read().decode(), resp.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(errors="replace"), e.headers
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="ny-lottery-test-")
     proc = None
@@ -219,7 +237,22 @@ def main():
         r = urllib.request.urlopen(BASE + "/lottery", timeout=10)
         html = r.read().decode()
         check("lottery-page", r.status == 200 and "wheelCanvas" in html
-              and "切勿上传「付款码」" in html and "prizeTable" in html)
+              and "切勿上传「付款码」" in html and "prizeTable" in html
+              and 'href="/lottery/admin"' in html)
+
+        # 站长专属管理页：鉴权门 + 页面/脚本标记
+        s, body, h = page("/lottery/admin")
+        check("admin-page-anon-302", s == 302 and h.get("Location") == "/lottery", (s, h.get("Location")))
+        s, body, h = page("/lottery/admin", cookie=ckB)
+        check("admin-page-peer-302", s == 302 and h.get("Location") == "/lottery", (s, h.get("Location")))
+        s, body, h = page("/lottery/admin", cookie=ckA)
+        check("admin-page-ok", s == 200 and "laGrid" in body and "laStats" in body
+              and "应付总额" in body and "lottery-admin.js" in body
+              and "noindex" in body and "__V__" not in body, s)
+        s, b, _ = req("GET", "/lottery-admin.js")
+        js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
+        check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
+              and "/api/lottery/qr/" in js, s)
 
         # 概率分布（直接调纯函数 2 万次，±2% 容差）
         sys.path.insert(0, tmp)

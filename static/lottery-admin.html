@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>新年祝福 · 站长管理台</title>
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔑</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card la-card">
+    <h1>🔑 转盘站长管理台</h1>
+    <p class="auth-sub">报名收款码 · 昵称 · 中奖金额一览<br><b>本页仅站长可见</b>，收款码图不会出现在任何公开接口</p>
+    <p id="laStatus" class="lottery-status" aria-live="polite">加载中…</p>
+
+    <section class="la-stats" id="laStats">
+      <div class="la-stat"><b id="statEntry">-</b><span>报名人数</span></div>
+      <div class="la-stat"><b id="statSpun">-</b><span>已抽奖</span></div>
+      <div class="la-stat la-stat-gold"><b id="statTotal">-</b><span>应付总额</span></div>
+      <div class="la-stat"><b id="statPending">-</b><span>未抽奖</span></div>
+    </section>
+
+    <section class="la-toolbar">
+      <div class="la-tabs" role="tablist" aria-label="筛选">
+        <button type="button" class="picked" data-filter="all">全部</button>
+        <button type="button" data-filter="spun">已抽奖</button>
+        <button type="button" data-filter="pending">未抽奖</button>
+      </div>
+      <input type="search" id="laSearch" class="la-search" placeholder="搜索昵称…" aria-label="搜索昵称">
+    </section>
+    <section class="la-toolbar la-toolbar-2">
+      <select id="laSort" class="la-sort" aria-label="排序">
+        <option value="time">按报名时间</option>
+        <option value="amountDesc">金额从高到低</option>
+        <option value="amountAsc">金额从低到高</option>
+        <option value="nick">按昵称</option>
+      </select>
+      <button type="button" id="laRefresh" class="btn-ghost la-btn">🔄 刷新</button>
+      <button type="button" id="laExport" class="btn-ghost la-btn">📄 导出 CSV</button>
+    </section>
+
+    <div id="laGrid" class="la-grid"></div>
+    <p id="laEmpty" class="create-note" hidden>没有符合条件的报名者。</p>
+
+    <section class="la-breakdown" id="laBreakdown" hidden>
+      <h2 class="lottery-h2">💰 奖金分布（应付）</h2>
+      <table class="prize-table" id="laBreakTable">
+        <thead><tr><th>奖金</th><th>人数</th><th>小计</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <div class="auth-links">
+      <a href="/lottery">← 回转盘页</a>
+      <a href="/">回灯墙</a>
+    </div>
+  </div>
+</main>
+
+<div id="laLightbox" class="overlay" hidden>
+  <div class="modal la-modal" role="dialog" aria-modal="true" aria-label="收款码大图">
+    <h2 id="lbNick">--</h2>
+    <p class="lb-amount" id="lbAmount">--</p>
+    <img id="lbImg" class="lb-img" alt="支付宝收款码大图">
+    <p class="create-note">用支付宝「扫一扫」核对后按金额转账。<br>请确认对方页面显示的是<b>收款</b>而非向你付款。</p>
+    <div class="modal-actions">
+      <button type="button" id="lbClose" class="btn-main">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/lottery-admin.js?v=__V__"></script>
+</body>
+</html>
