@@ -7,6 +7,7 @@ API 形状与圣诞树站保持一致（/api/tree/、treeId），便于测试与
 """
 import hashlib
 import hmac
+import base64
 import gzip
 import json
 import os
@@ -52,6 +53,15 @@ REGISTER_COOLDOWN = 10.0
 ASSET_VER = None             # main() 按静态文件指纹计算，HTML 注入 ?v= 实现长缓存
 LOG_KEEP_DAYS = 30
 
+# 跨年抽奖：注册用户上传支付宝「收款码」即报名，码图只落盘本机 data/uploads，
+# 仅站长（is_admin）可见；开奖用系统级随机源，一次定榜不可重抽。
+UPLOADS = os.path.join(DATA, "uploads")
+UPLOAD_MAX = 2 * 1024 * 1024        # 解码后图片上限 2MB
+UPLOAD_BODY_MAX = 3 * 1024 * 1024   # base64 JSON 请求体上限 3MB
+UPLOAD_COOLDOWN = 10.0
+_last_upload = {}                   # ip -> monotonic
+LOTTERY_MAX_WINNERS = 10
+
 # 控制字符与双向覆盖字符（防昵称/留言视觉欺骗）；留言保留换行
 _BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
 
@@ -80,7 +90,8 @@ def prune_rate_tables():
         now = time.monotonic()
         for table, ttl in ((_last_post, POST_COOLDOWN * 4),
                            (_last_create, CREATE_COOLDOWN * 4),
-                           (_last_register, REGISTER_COOLDOWN * 4)):
+                           (_last_register, REGISTER_COOLDOWN * 4),
+                           (_last_upload, UPLOAD_COOLDOWN * 4)):
             for ip in [k for k, v in table.items() if now - v > ttl]:
                 table.pop(ip, None)
         wt = time.time()
@@ -150,6 +161,9 @@ def register_user(nickname, password):
             (nickname, hash_key(password), now),
         )
         uid = cur.lastrowid
+        # 全站尚无站长时，首个注册者即站长（与 init_db 的存量库种子互补）
+        if not conn.execute("SELECT 1 FROM users WHERE is_admin=1").fetchone():
+            conn.execute("UPDATE users SET is_admin=1 WHERE id=?", (uid,))
     return {"uid": uid, "nickname": nickname}, None, 200
 
 
@@ -268,6 +282,8 @@ MIME = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".jpg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".json": "application/json; charset=utf-8",
 }
@@ -319,7 +335,27 @@ def init_db():
                 token_epoch INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_ornaments_tree ON ornaments(tree_id);
+            CREATE TABLE IF NOT EXISTS lottery_entries (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS lottery_winners (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                rank INTEGER NOT NULL,
+                drawn_at TEXT NOT NULL
+            );
             """
+        )
+        # 旧库迁移：users 补收款码/站长列
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+        for col, ddl in (("alipay_qr", "TEXT"), ("alipay_at", "TEXT"),
+                         ("is_admin", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:
+                conn.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, ddl))
+        # 首个注册帐号 = 站长（仅在尚无站长时种子一次）
+        conn.execute(
+            "UPDATE users SET is_admin=1 WHERE id=(SELECT MIN(id) FROM users)"
+            " AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin=1)"
         )
 
 
@@ -511,6 +547,144 @@ def admin_delete(tree_id, ornament_id):
     return {"ok": True}, None, 200
 
 
+# ---------- 跨年抽奖 ----------
+
+def sniff_image(b):
+    """按文件头识别图片类型（拒绝 SVG 等可执行内容）；不信任扩展名与 dataURL 声明。"""
+    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if b.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if b.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _is_site_admin(conn, uid):
+    if uid is None:
+        return False
+    row = conn.execute("SELECT is_admin FROM users WHERE id=?", (uid,)).fetchone()
+    return bool(row and row["is_admin"])
+
+
+def lottery_state(uid):
+    """公开状态 + 登入者个人状态；收款码文件绝不出现在公开响应里。"""
+    with _db_lock, db() as conn:
+        cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
+        winners = conn.execute(
+            "SELECT w.user_id,w.rank,u.nickname FROM lottery_winners w"
+            " JOIN users u ON u.id=w.user_id ORDER BY w.rank"
+        ).fetchall()
+        me = None
+        if uid is not None:
+            u = conn.execute("SELECT alipay_qr,is_admin FROM users WHERE id=?", (uid,)).fetchone()
+            if u:
+                entered = conn.execute(
+                    "SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)
+                ).fetchone() is not None
+                me = {
+                    "hasQr": u["alipay_qr"] is not None,
+                    "entered": entered,
+                    "won": any(w["user_id"] == uid for w in winners),
+                    "isAdmin": bool(u["is_admin"]),
+                }
+    return {
+        "entryCount": cnt,
+        "drawn": len(winners) > 0,
+        "winners": [{"nickname": w["nickname"], "rank": w["rank"]} for w in winners],
+        "me": me,
+    }
+
+
+def lottery_upload(uid, image):
+    m = re.fullmatch(r"data:image/(?:png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)", image or "")
+    if not m:
+        return None, "请上传 PNG/JPG/GIF/WebP 图片（收款码截图）", 400
+    try:
+        raw = base64.b64decode(m.group(1), validate=True)
+    except (ValueError, TypeError):
+        return None, "图片数据无效", 400
+    if len(raw) > UPLOAD_MAX:
+        return None, "图片不能超过 2MB，请压缩后再传", 413
+    ext = sniff_image(raw)
+    if not ext:
+        return None, "文件内容不是有效图片", 400
+    with _db_lock, db() as conn:
+        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
+            return None, "已开奖，报名已截止", 403
+        fname = "alipay_%d%s" % (uid, ext)
+        os.makedirs(UPLOADS, exist_ok=True)
+        for old in os.listdir(UPLOADS):
+            if old.startswith("alipay_%d." % uid) and old != fname:
+                try:
+                    os.remove(os.path.join(UPLOADS, old))
+                except OSError:
+                    pass
+        with open(os.path.join(UPLOADS, fname), "wb") as f:
+            f.write(raw)
+        now = datetime.now(BJT).isoformat()
+        conn.execute("UPDATE users SET alipay_qr=?, alipay_at=? WHERE id=?", (fname, now, uid))
+        conn.execute("INSERT OR IGNORE INTO lottery_entries (user_id,created_at) VALUES (?,?)", (uid, now))
+        cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
+    return {"ok": True, "entered": True, "entryCount": cnt}, None, 200
+
+
+def lottery_withdraw(uid):
+    """撤回报名：删报名表行 + 本机码图，开奖后不可撤回。"""
+    with _db_lock, db() as conn:
+        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
+            return None, "已开奖，无法撤回", 403
+        row = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (uid,)).fetchone()
+        conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (uid,))
+        conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL WHERE id=?", (uid,))
+    if row and row["alipay_qr"]:
+        try:
+            os.remove(os.path.join(UPLOADS, os.path.basename(row["alipay_qr"])))
+        except OSError:
+            pass
+    return {"ok": True}, None, 200
+
+
+def lottery_draw(uid, count):
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可开奖", 403
+        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
+            return None, "已开奖，结果已公布，不可重抽", 409
+        ids = [r["user_id"] for r in conn.execute("SELECT user_id FROM lottery_entries ORDER BY user_id")]
+        if not ids:
+            return None, "还没有人报名", 400
+        count = max(1, min(int(count), LOTTERY_MAX_WINNERS, len(ids)))
+        picked = secrets.SystemRandom().sample(ids, count)
+        now = datetime.now(BJT).isoformat()
+        winners = []
+        for rank, wuid in enumerate(picked, 1):
+            conn.execute("INSERT INTO lottery_winners (user_id,rank,drawn_at) VALUES (?,?,?)", (wuid, rank, now))
+            nick = conn.execute("SELECT nickname FROM users WHERE id=?", (wuid,)).fetchone()["nickname"]
+            winners.append({"nickname": nick, "rank": rank})
+    return {"ok": True, "winners": winners}, None, 200
+
+
+def lottery_admin_list(uid):
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可查看报名名单", 403
+        rows = conn.execute(
+            "SELECT e.user_id,u.nickname,u.alipay_at,w.rank FROM lottery_entries e"
+            " JOIN users u ON u.id=e.user_id"
+            " LEFT JOIN lottery_winners w ON w.user_id=e.user_id ORDER BY e.created_at"
+        ).fetchall()
+    return {
+        "participants": [
+            {"uid": r["user_id"], "nickname": r["nickname"],
+             "uploadedAt": r["alipay_at"], "rank": r["rank"]}
+            for r in rows
+        ],
+    }, None, 200
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "NewYearWall/1.0"
 
@@ -615,6 +789,32 @@ class Handler(BaseHTTPRequestHandler):
                              "treeId": trees[0]["treeId"] if trees else None,
                              "trees": trees})
             return
+        if path == "/api/lottery":
+            self._json(200, lottery_state(self._session_uid()))
+            return
+        if path == "/api/lottery/admin":
+            data, err, code = lottery_admin_list(self._session_uid())
+            self._json(code, data if err is None else {"error": err})
+            return
+        m = re.fullmatch(r"/api/lottery/qr/(\d+)", path)
+        if m:
+            # 收款码图仅站长可见（会话鉴权），按落盘文件头类型回传
+            uid = self._session_uid()
+            with _db_lock, db() as conn:
+                if not _is_site_admin(conn, uid):
+                    self._json(403, {"error": "仅站长可查看收款码"})
+                    return
+                row = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (int(m.group(1)),)).fetchone()
+            fname = os.path.basename(row["alipay_qr"]) if row and row["alipay_qr"] else ""
+            full = os.path.join(UPLOADS, fname)
+            if not fname or not os.path.isfile(full):
+                self._json(404, {"error": "该用户尚未上传收款码"})
+                return
+            with open(full, "rb") as f:
+                body = f.read()
+            ctype = MIME.get(os.path.splitext(fname)[1].lower(), "application/octet-stream")
+            self._send(200, body, ctype, extra={"Content-Disposition": 'inline; filename="%s"' % fname})
+            return
         m = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})", path)
         if m:
             data = get_tree_public(m.group(1))
@@ -663,6 +863,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._file("password.html")
             return
+        if path == "/lottery":
+            self._file("lottery.html")
+            return
         m = re.fullmatch(r"/t/([A-Za-z0-9]{4,16})", path)
         if m:
             # 分享卡片：服务端注入主人昵称与灯墙号（绝不涉及留言内容）
@@ -696,13 +899,43 @@ class Handler(BaseHTTPRequestHandler):
         m_alogin = path == "/api/auth/login"
         m_pwd = path == "/api/auth/password"
         m_logout = path == "/api/auth/logout"
-        if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout):
+        m_upload = path == "/api/lottery/upload"
+        m_draw = path == "/api/lottery/draw"
+        if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
+                or m_upload or m_draw):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
             # 登出无需请求体，先于 body 校验处理
             self._send(200, json.dumps({"ok": True}),
                        extra={"Set-Cookie": self._session_cookie("", 0)})
+            return
+        if m_upload:
+            # 收款码上传：独立大请求体通道（base64 图片），先鉴权再读体
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "请先登入再上传收款码"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > UPLOAD_BODY_MAX:
+                self._json(413, {"error": "请求体为空或过大（图片请控制在 2MB 内）"})
+                return
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                self._json(400, {"error": "JSON 解析失败"})
+                return
+            ip = self._client_ip()
+            now = time.monotonic()
+            if now - _last_upload.get(ip, -1e9) < UPLOAD_COOLDOWN:
+                self._json(429, {"error": "上传太频繁啦，稍等几秒再试"})
+                return
+            _last_upload[ip] = now
+            data, err, code = lottery_upload(uid, str(payload.get("image") or ""))
+            self._json(code, data if err is None else {"error": err})
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -770,6 +1003,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True}),
                        extra={"Set-Cookie": self._session_cookie("", 0)})
             return
+        if m_draw:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            try:
+                count = int(payload.get("count") or 1)
+            except (TypeError, ValueError):
+                self._json(400, {"error": "中奖人数须为整数"})
+                return
+            data, err, code = lottery_draw(uid, count)
+            self._json(code, data if err is None else {"error": err})
+            return
         if m_login:
             key = str(payload.get("key") or "").strip()
             data, err, code = admin_login(m_login.group(1), key, ip)
@@ -835,6 +1081,14 @@ class Handler(BaseHTTPRequestHandler):
         if self._https_redirect():
             return
         path = urlparse(self.path).path
+        if path == "/api/lottery/entry":
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            data, err, code = lottery_withdraw(uid)
+            self._json(code, data if err is None else {"error": err})
+            return
         mt = re.fullmatch(r"/api/tree/([A-Za-z0-9]{4,16})", path)
         if mt:
             if not self._admin_ok(mt.group(1)):

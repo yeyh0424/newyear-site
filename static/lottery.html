@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>新年祝福 · 跨年抽奖</title>
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎁</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card lottery-card">
+    <h1>🎁 2027 跨年抽奖</h1>
+    <p class="auth-sub">注册并上传<b>支付宝收款码</b>即自动报名<br>站长开奖后公布中奖名单，奖金按收款码私下转账</p>
+    <p id="lotteryStatus" class="lottery-status" aria-live="polite">加载中…</p>
+
+    <section id="loginHint" hidden>
+      <p class="create-note">参加抽奖需要账号：先登入或注册，再上传收款码报名。</p>
+      <a class="btn-main auth-submit lottery-go" href="/">去登入 / 注册 →</a>
+    </section>
+
+    <section id="uploadBox" hidden>
+      <div class="lottery-warn">
+        ⚠️ 请上传「<b>收款码</b>」（别人扫了给你转钱用的二维码），<b>切勿上传「付款码」</b>——付款码泄露会被盗刷！
+        收款码仅站长可见，只用于发放奖金；开奖前可随时撤回并删除。
+      </div>
+      <label class="field">选择收款码截图（PNG/JPG/GIF/WebP，≤2MB）
+        <input type="file" id="qrFile" accept="image/png,image/jpeg,image/gif,image/webp">
+      </label>
+      <img id="qrPreview" class="lottery-preview" hidden alt="收款码预览">
+      <button type="button" id="uploadBtn" class="btn-main auth-submit">上传并报名 🎁</button>
+    </section>
+
+    <section id="enteredBox" hidden>
+      <p class="lottery-entered">✅ 已报名成功，等待站长开奖。祝你好运！</p>
+      <button type="button" id="withdrawBtn" class="btn-ghost auth-submit">撤回报名并删除收款码</button>
+    </section>
+
+    <section id="winnersBox" hidden>
+      <h2 class="lottery-h2">🏆 中奖名单</h2>
+      <p id="myWin" class="lottery-mewin" hidden>🎉 恭喜中奖！站长会按你的收款码转账，请留意支付宝到账。</p>
+      <ol id="winnerList" class="lottery-winners"></ol>
+    </section>
+
+    <section id="adminBox" hidden>
+      <h2 class="lottery-h2">🔑 站长开奖</h2>
+      <div id="drawRow" class="lottery-draw-row">
+        <label class="field">中奖人数
+          <input id="drawCount" type="number" min="1" max="10" value="3">
+        </label>
+        <button type="button" id="drawBtn" class="btn-main lottery-draw-btn">开奖 🎲</button>
+      </div>
+      <p class="create-note">开奖使用系统级随机源，一次定榜不可重抽。下方收款码仅你可见，点击可放大核对转账。</p>
+      <div id="participantList" class="lottery-participants"></div>
+    </section>
+
+    <div class="auth-links">
+      <a href="/">← 回灯墙</a>
+      <a href="/create">创建灯墙</a>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/lottery.js?v=__V__"></script>
+</body>
+</html>

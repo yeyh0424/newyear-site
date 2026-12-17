@@ -245,6 +245,12 @@
       '<stop offset="1" stop-color="#ffcf7a" stop-opacity="0"/></radialGradient>' +
       '<linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e6f2"/></linearGradient>' +
+      '<radialGradient id="poolGrad">' +
+      '<stop offset="0" stop-color="#ff9d3c" stop-opacity=".2"/><stop offset=".6" stop-color="#ff9d3c" stop-opacity=".09"/>' +
+      '<stop offset="1" stop-color="#ff9d3c" stop-opacity="0"/></radialGradient>' +
+      '<radialGradient id="vigGrad" cx=".5" cy=".45" r=".78">' +
+      '<stop offset="0" stop-color="#0a0204" stop-opacity="0"/><stop offset=".72" stop-color="#0a0204" stop-opacity="0"/>' +
+      '<stop offset="1" stop-color="#0a0204" stop-opacity=".34"/></radialGradient>' +
       '<pattern id="bricks" width="92" height="48" patternUnits="userSpaceOnUse">' +
       '<rect x="1" y="1" width="44" height="10" fill="rgba(255,205,150,.04)"/>' +
       '<rect x="47" y="13" width="44" height="10" fill="rgba(0,0,0,.08)"/>' +
@@ -275,6 +281,19 @@
       const iy = u * u * 96 + 2 * u * t * 40 + t * t * 96;
       const len = 5 + (i * 7) % 5;
       svg += '<path d="M' + (ix - 1.8).toFixed(1) + ' ' + iy.toFixed(1) + ' l1.8 ' + len + ' l1.8 -' + len + ' Z" fill="#cfe3f2" opacity=".75"/>';
+    }
+    // 檐口瓦当 + 滴水瓦（沿檐曲线一排金瓦当，间隔滴水尖瓦）
+    for (let i = 1; i <= 11; i++) {
+      const t = i / 12, u = 1 - t;
+      const wx = u * u * 24 + 2 * u * t * 210 + t * t * 396;
+      const wy = u * u * 96 + 2 * u * t * 40 + t * t * 96;
+      svg += '<circle cx="' + wx.toFixed(1) + '" cy="' + (wy + 1).toFixed(1) + '" r="3.2" fill="#d9a93c"/><circle cx="' + wx.toFixed(1) + '" cy="' + (wy + 1).toFixed(1) + '" r="1.3" fill="#7e181d"/>';
+      if (i < 11) {
+        const t2 = (i + .5) / 12, u2 = 1 - t2;
+        const dx = u2 * u2 * 24 + 2 * u2 * t2 * 210 + t2 * t2 * 396;
+        const dy = u2 * u2 * 96 + 2 * u2 * t2 * 40 + t2 * t2 * 96;
+        svg += '<path d="M' + (dx - 2.6).toFixed(1) + ' ' + (dy + 1).toFixed(1) + ' h5.2 l-2.6 4.6 Z" fill="#b8860b" opacity=".85"/>';
+      }
     }
     // 墙面（渐变红墙 + 砖纹 + 两侧立体暗部 + 檐下阴影 + 双重内框）
     svg += '<rect x="20" y="100" width="380" height="440" rx="10" fill="url(#wallGrad)" stroke="#d9a93c" stroke-width="3"/>';
@@ -307,12 +326,25 @@
     "万事顺遂".split("").forEach((ch, i) => {
       svg += '<text x="365" y="' + (174 + i * 52) + '" text-anchor="middle" font-size="20" fill="#ffe9a8" ' + KAI + ' font-weight="bold">' + ch + '</text>';
     });
+    // 两侧鞭炮串（对联下方，红金交错 + 金穗）
+    for (const bx of [55, 365]) {
+      svg += '<path d="M' + bx + ' 356 v118" stroke="#d9a93c" stroke-width="1.2"/>';
+      for (let i = 0; i < 6; i++) {
+        const by = 364 + i * 18, ox2 = i % 2 ? 3 : -3;
+        svg += '<rect x="' + (bx + ox2 - 4.5) + '" y="' + by + '" width="9" height="13" rx="2" fill="#d43a3a" stroke="#8f1d22" stroke-width=".9"/>' +
+          '<rect x="' + (bx + ox2 - 4.5) + '" y="' + by + '" width="9" height="2.6" rx="1.2" fill="#f7c948"/>' +
+          '<rect x="' + (bx + ox2 - 4.5) + '" y="' + (by + 10.4) + '" width="9" height="2.6" rx="1.2" fill="#f7c948"/>';
+      }
+      svg += '<circle cx="' + bx + '" cy="478" r="2.4" fill="#f7c948"/>' +
+        '<path d="M' + bx + ' 480 v9 M' + (bx - 3) + ' 480 l-2 9 M' + (bx + 3) + ' 480 l2 9" stroke="#f7c948" stroke-width="1.2"/>';
+    }
     // 墙上灯笼阵（5×4，光晕垫底 + 立体灯身 + 灯骨 + 金帽流苏）
     const cols = [98, 154, 210, 266, 322];
     const rows = [165, 260, 355, 450];
     let lights = "", bodies = "";
     for (const y of rows) {
       for (const x of cols) {
+        lights += '<ellipse cx="' + x + '" cy="' + (y + 7) + '" rx="36" ry="27" fill="url(#poolGrad)"/>';
         lights += '<circle class="light" cx="' + x + '" cy="' + y + '" r="30" fill="url(#glowGrad)" opacity=".6"/>';
         bodies += '<path d="M' + x + ' ' + (y - 26) + ' v5" stroke="#d9a93c" stroke-width="1.2"/>';
         bodies += '<rect x="' + (x - 8) + '" y="' + (y - 21) + '" width="16" height="6" rx="2" fill="#f7c948" stroke="#a8781c" stroke-width=".8"/>';
@@ -348,6 +380,8 @@
     svg += '<rect x="12" y="543" width="396" height="13" rx="4" fill="#2a090d"/>';
     svg += '<path d="M18 545 h384" stroke="#d9a93c" stroke-width="2"/>';
     svg += '<path d="M110 547 v8 M210 547 v8 M310 547 v8" stroke="rgba(0,0,0,.4)" stroke-width="1.2"/>';
+    // 画面暗角（四周轻压暗，视线聚焦灯墙中心）
+    svg += '<rect x="0" y="0" width="420" height="560" fill="url(#vigGrad)" pointer-events="none"/>';
     svg += "</svg>";
     return svg;
   }
@@ -959,6 +993,15 @@
       const fwColors = ["#f7c948", "#ff6b5e", "#ffd98a"];
       for (let f = 0; f < 3; f++) {
         const fx = 170 + rnd() * (W - 340), fy = 130 + rnd() * 260, col = fwColors[f];
+        // 升空拖尾（自下方渐隐金线 + 沿途火星）
+        const tg = ctx.createLinearGradient(fx, fy + 170, fx, fy);
+        tg.addColorStop(0, "rgba(255,217,138,0)"); tg.addColorStop(1, "rgba(255,217,138,.55)");
+        ctx.strokeStyle = tg; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(fx + 14, fy + 170); ctx.quadraticCurveTo(fx + 6, fy + 80, fx, fy); ctx.stroke();
+        for (let i = 0; i < 5; i++) {
+          ctx.globalAlpha = .2 + rnd() * .3; ctx.fillStyle = "#ffd98a";
+          ctx.beginPath(); ctx.arc(fx + 4 + rnd() * 12, fy + 30 + rnd() * 130, 1.2 + rnd(), 0, 7); ctx.fill();
+        }
         const fg = ctx.createRadialGradient(fx, fy, 4, fx, fy, 96);
         fg.addColorStop(0, "rgba(255,217,138,.28)"); fg.addColorStop(1, "rgba(255,217,138,0)");
         ctx.globalAlpha = 1; ctx.fillStyle = fg;
@@ -1006,6 +1049,33 @@
       posterLantern(104, 660 + rnd() * 60, 1.15, .95);
       posterLantern(986, 560 + rnd() * 60, .85, .8);
       posterLantern(968, 980 + rnd() * 80, .6, .6);
+      // 2027 丁未羊年剪纸祥羊圆徽（纯 path 自绘，金羊红底 + 回纹虚线环）
+      function sheepMedallion(x, y, r) {
+        ctx.save(); ctx.translate(x, y); ctx.scale(r / 48, r / 48);
+        ctx.fillStyle = "#c0392b"; ctx.beginPath(); ctx.arc(0, 0, 48, 0, 7); ctx.fill();
+        ctx.strokeStyle = "#f7c948"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(0, 0, 46, 0, 7); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,233,168,.6)"; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.arc(0, 0, 41, 0, 7); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#f7c948";
+        // 羊身 + 头 + 尾
+        ctx.beginPath(); ctx.ellipse(2, 6, 19, 13, 0, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(-17, -7, 8.5, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(21, 0, 3.4, 0, 7); ctx.fill();
+        // 盘角（剪纸螺旋）+ 耳
+        ctx.strokeStyle = "#f7c948"; ctx.lineWidth = 3; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(-20, -14); ctx.quadraticCurveTo(-30, -18, -29, -8); ctx.quadraticCurveTo(-28, -1, -22, -3); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(-11, -13, 4, 2.4, -.5, 0, 7); ctx.fill();
+        // 四足
+        for (const lx of [-10, -3, 8, 14]) ctx.fillRect(lx, 15, 3.6, 10);
+        // 剪纸细节：眼 / 身内祥云卷
+        ctx.fillStyle = "#c0392b"; ctx.beginPath(); ctx.arc(-19, -8, 1.5, 0, 7); ctx.fill();
+        ctx.strokeStyle = "#c0392b"; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(4, 5, 5, Math.PI * .3, Math.PI * 1.9); ctx.stroke();
+        ctx.beginPath(); ctx.arc(4, 5, 2, Math.PI * .8, Math.PI * 2.4); ctx.stroke();
+        ctx.restore();
+      }
       // 竖排对联（墙侧下段，避开孔明灯）
       ctx.textAlign = "center";
       const couplets = [["福启新岁", 70, 92], ["万事顺遂", 966, 988]];
@@ -1133,7 +1203,7 @@
         let fs = 44;
         const line1 = "给 " + data.ownerName + " 挂个祝福";
         ctx.font = "bold " + fs + "px " + KAI;
-        while (ctx.measureText(line1).width > 560 && fs > 26) { fs -= 2; ctx.font = "bold " + fs + "px " + KAI; }
+        while (ctx.measureText(line1).width > 520 && fs > 26) { fs -= 2; ctx.font = "bold " + fs + "px " + KAI; }
         ctx.fillStyle = "#4a2c1a"; ctx.fillText(line1, 360, 1648);
         ctx.fillStyle = "#7a5a4d"; ctx.font = "32px " + KAI;
         ctx.fillText("留言先保密，跨年零点再拆开", 360, 1714);
@@ -1141,12 +1211,38 @@
         ctx.fillText("灯墙号 " + data.treeId, 360, 1772);
         ctx.fillStyle = "#b09a8d"; ctx.font = "24px " + KAI;
         ctx.fillText("newyear.zzurvanaes.info", 360, 1822);
-        ctx.font = "56px " + EMOJI; ctx.fillText("🧧", 924, 1636);
-        // 金双线边框 + 四角祥云
+        sheepMedallion(944, 1664, 50);
+        ctx.textAlign = "center"; ctx.fillStyle = "#a8781c"; ctx.font = "22px " + KAI;
+        ctx.fillText("丁未羊年", 944, 1742);
+        // 宣纸纸纹（种子噪点）+ 四角暗角（印刷品质感）
+        for (let i = 0; i < 700; i++) {
+          ctx.globalAlpha = .02 + rnd() * .03;
+          ctx.fillStyle = rnd() < .5 ? "#fff6d8" : "#000";
+          ctx.fillRect(rnd() * W, rnd() * H, 1.4, 1.4);
+        }
+        ctx.globalAlpha = 1;
+        const vg = ctx.createRadialGradient(W / 2, H * .45, H * .3, W / 2, H * .45, H * .78);
+        vg.addColorStop(0, "rgba(12,2,5,0)"); vg.addColorStop(1, "rgba(12,2,5,.32)");
+        ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+        // 海水江崖底纹（卡片下方三层浪弧 + 中央江崖）
+        for (const [wy, wa, wr] of [[1892, .4, 13], [1885, .26, 13], [1878, .16, 13]]) {
+          ctx.strokeStyle = "rgba(217,169,60," + wa + ")"; ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          for (let wx = 40; wx < W - 40; wx += wr * 2) ctx.arc(wx + wr, wy, wr, Math.PI, 0);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(217,169,60,.4)";
+        ctx.beginPath();
+        ctx.moveTo(W / 2 - 26, 1892); ctx.lineTo(W / 2 - 10, 1872); ctx.lineTo(W / 2, 1884);
+        ctx.lineTo(W / 2 + 10, 1870); ctx.lineTo(W / 2 + 26, 1892); ctx.closePath(); ctx.fill();
+        // 金双线边框 + 祥云金线内框 + 四角祥云
         ctx.strokeStyle = "#d9a93c"; ctx.lineWidth = 3;
         ctx.strokeRect(24, 24, W - 48, H - 48);
         ctx.strokeStyle = "rgba(255,215,140,.45)"; ctx.lineWidth = 1.5;
         ctx.strokeRect(36, 36, W - 72, H - 72);
+        ctx.strokeStyle = "rgba(247,201,72,.28)"; ctx.lineWidth = 1; ctx.setLineDash([10, 6]);
+        ctx.strokeRect(44, 44, W - 88, H - 88);
+        ctx.setLineDash([]);
         function cornerCloud(x, y, mx, my) {
           ctx.save(); ctx.translate(x, y); ctx.scale(mx, my);
           ctx.strokeStyle = "rgba(247,201,72,.85)"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
