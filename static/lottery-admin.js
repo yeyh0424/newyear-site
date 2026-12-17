@@ -7,6 +7,7 @@
   let budget = null;
   let controls = { paused: false, startAt: null, deadline: null, spinStartAt: null, spinDeadline: null };
   let audit = [];
+  let lockedUsers = [];
   let lastJson = "";
   let filter = "all";
   let keyword = "";
@@ -44,7 +45,8 @@
     $("statUnpaid").textContent = "¥" + (total - paidTotal);
     statusEl.textContent = "共 " + participants.length + " 人报名 · " + spun.length
       + " 人已抽奖 · 已返款 " + paid.length + " 笔 ¥" + paidTotal
-      + " · 待返款 ¥" + (total - paidTotal);
+      + " · 待返款 ¥" + (total - paidTotal)
+      + (lockedUsers.length ? " · 🔒 锁定 " + lockedUsers.length + " 帐号" : "");
     // 按金额分档小计 + 已返款人数
     const byAmount = {}, paidByAmount = {};
     for (const p of spun) {
@@ -308,7 +310,7 @@
       const card = document.createElement("div");
       card.className = "la-item" + (p.amount != null ? " la-item-spun" : "")
         + (p.paidAt ? " la-item-paid" : "")
-        + ((p.dupWith && p.dupWith.length) || (p.dupText && p.dupText.length) ? " la-item-dup" : "");
+        + ((p.dupWith && p.dupWith.length) || (p.dupText && p.dupText.length) || p.locked ? " la-item-dup" : "");
       const img = document.createElement("img");
       img.className = "la-qr";
       img.src = "/api/lottery/qr/" + p.uid;
@@ -352,6 +354,20 @@
         dup.title = "图片不同但扫出的收款码内容一致，疑似重截图/转存复用同码，请人工核对后再转账";
         card.appendChild(dup);
       }
+      // 风控⑫锁盘徽章：已抽的重复码保留记录待核对（未抽的已被清码，出现在下方锁定帐号区）
+      if (p.locked) {
+        const lock = document.createElement("span");
+        lock.className = "la-dup la-lock";
+        lock.textContent = "🔒 已锁定：" + p.locked;
+        lock.title = "检测到重复收款码，转盘已锁定；核对后可解除锁定恢复资格";
+        card.appendChild(lock);
+        const unlockBtn = document.createElement("button");
+        unlockBtn.type = "button";
+        unlockBtn.className = "la-pay-btn la-unlock-btn";
+        unlockBtn.textContent = "🔓 解除锁定";
+        unlockBtn.addEventListener("click", () => unlockUid(p.uid, p.nickname, unlockBtn));
+        card.appendChild(unlockBtn);
+      }
       if (p.amount != null) {
         const payBtn = document.createElement("button");
         payBtn.type = "button";
@@ -386,7 +402,43 @@
       .catch(err => { toast(err.message, 3200); btn.disabled = false; });
   }
 
-  /* ---- 灯箱：大图 + 昵称 + 金额 ---- */
+  /* ---- 解除锁定：站长核对误判/处理完毕后恢复资格（网格卡片与锁定帐号区共用） ---- */
+  function unlockUid(uid, nickname, btn) {
+    if (!confirm("解除「" + nickname + "」的重复码锁盘？\n解锁后该帐号可重新上传收款码并参与抽奖。")) return;
+    btn.disabled = true;
+    api("/api/lottery/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid: uid }),
+    })
+      .then(() => { toast("🔓 已解除「" + nickname + "」的锁定"); load(); })
+      .catch(err => { toast(err.message, 3200); btn.disabled = false; });
+  }
+
+  /* ---- 锁定帐号区：重复码被清、无报名记录的帐号（原因仅站长可见） ---- */
+  function renderLocked() {
+    const box = $("laLockedList");
+    box.textContent = "";
+    $("laLocked").hidden = !lockedUsers.length;
+    for (const u of lockedUsers) {
+      const row = document.createElement("div");
+      row.className = "la-locked-row";
+      const nick = document.createElement("b");
+      nick.textContent = "🔒 " + u.nickname;
+      const reason = document.createElement("span");
+      reason.className = "la-locked-reason";
+      reason.textContent = u.locked;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "la-pay-btn la-unlock-btn";
+      btn.textContent = "🔓 解除锁定";
+      btn.addEventListener("click", () => unlockUid(u.uid, u.nickname, btn));
+      row.appendChild(nick);
+      row.appendChild(reason);
+      row.appendChild(btn);
+      box.appendChild(row);
+    }
+  }
   function openLightbox(p) {
     $("lbNick").textContent = "🧧 " + p.nickname;
     $("lbAmount").textContent = p.paidAt ? "✅ 已返款 ¥" + p.amount
@@ -409,12 +461,13 @@
   }
   $("laExport").addEventListener("click", () => {
     if (!participants.length) { toast("还没有可导出的报名数据"); return; }
-    const rows = [["昵称", "中奖金额", "返款状态", "重复码", "码内容重复", "报名时间", "抽奖时间", "返款时间"]];
+    const rows = [["昵称", "中奖金额", "返款状态", "重复码", "码内容重复", "锁定", "报名时间", "抽奖时间", "返款时间"]];
     for (const p of visible()) {
       rows.push([p.nickname, p.amount != null ? p.amount : "",
         p.paidAt ? "已返款" : (p.amount != null ? "待返款" : "未抽奖"),
         (p.dupWith || []).join("、"),
         (p.dupText || []).join("、"),
+        p.locked || "",
         fmtTime(p.uploadedAt), fmtTime(p.spunAt), fmtTime(p.paidAt)]);
     }
     const csv = "﻿" + rows.map(r => r.map(csvCell).join(",")).join("\r\n");
@@ -447,10 +500,12 @@
     budget = j.budget || null;
     controls = j.controls || { paused: false, startAt: null, deadline: null, spinStartAt: null, spinDeadline: null };
     audit = j.audit || [];
+    lockedUsers = j.lockedUsers || [];
     renderStats();
     renderBudget();
     renderControls();
     renderAudit();
+    renderLocked();
     renderGrid();
   }
 

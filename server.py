@@ -366,6 +366,9 @@ def init_db():
         # 但 QR 解码内容相同；内容由上传端浏览器 jsQR 解码提供，服务端归一化后哈希）
         if "alipay_txt_sha" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN alipay_txt_sha TEXT")
+        # 旧库迁移：users 补抽奖锁列（重复收款码 → 锁盘，NULL=正常；存锁定原因文本）
+        if "lottery_lock" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN lottery_lock TEXT")
         # 站长设置（预算上限/活动开关/截止时间等）
         conn.execute("CREATE TABLE IF NOT EXISTS lottery_meta (k TEXT PRIMARY KEY, v TEXT)")
         # 站长操作审计（打标/撤销/预算/开关，仅站长可见）
@@ -387,6 +390,8 @@ def init_db():
         if conn.execute("SELECT name FROM sqlite_master WHERE name='lottery_winners'").fetchone():
             if not conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
                 conn.execute("DROP TABLE lottery_winners")
+        # 风控⑫：启动巡检存量重复收款码——保留最早报名者，锁定其余帐号并清除多余码图
+        _sweep_dup_codes(conn)
 
 
 def get_tree_public(tree_id):
@@ -637,13 +642,76 @@ def _lottery_controls(conn):
 
 
 def _audit(conn, uid, action, detail=""):
-    """站长操作记入审计表（时间+操作人+动作+详情）。"""
-    row = conn.execute("SELECT nickname FROM users WHERE id=?", (uid,)).fetchone()
+    """站长操作记入审计表（时间+操作人+动作+详情）；uid=None 记为「系统」。"""
+    row = conn.execute("SELECT nickname FROM users WHERE id=?", (uid,)).fetchone() if uid is not None else None
+    actor = row["nickname"] if row else ("系统" if uid is None else str(uid))
     conn.execute(
         "INSERT INTO lottery_audit (at,actor,action,detail) VALUES (?,?,?,?)",
-        (datetime.now(BJT).isoformat(timespec="seconds"),
-         row["nickname"] if row else str(uid), action, detail),
+        (datetime.now(BJT).isoformat(timespec="seconds"), actor, action, detail),
     )
+
+
+def _sweep_dup_codes(conn):
+    """风控⑫启动巡检：存量重复收款码（字节级或内容级）保留最早报名者，
+    其余帐号锁盘并清除多余码图/报名；已抽奖的重复者保留记录（奖金已定格）仅锁盘待站长人工核对。
+    用并查集把字节相同/内容相同的帐号连通成组，每组只留 alipay_at 最早（同刻取 id 小）的一位。"""
+    rows = conn.execute(
+        "SELECT id,nickname,alipay_qr,alipay_at,alipay_sha,alipay_txt_sha FROM users WHERE alipay_qr IS NOT NULL"
+    ).fetchall()
+    if len(rows) < 2:
+        return
+    parent = {r["id"]: r["id"] for r in rows}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    by_sha, by_txt = {}, {}
+    for r in rows:
+        if r["alipay_sha"]:
+            if r["alipay_sha"] in by_sha:
+                union(r["id"], by_sha[r["alipay_sha"]])
+            else:
+                by_sha[r["alipay_sha"]] = r["id"]
+        if r["alipay_txt_sha"]:
+            if r["alipay_txt_sha"] in by_txt:
+                union(r["id"], by_txt[r["alipay_txt_sha"]])
+            else:
+                by_txt[r["alipay_txt_sha"]] = r["id"]
+    groups = {}
+    for r in rows:
+        groups.setdefault(find(r["id"]), []).append(r)
+    now = datetime.now(BJT).isoformat(timespec="seconds")
+    kept, locked = [], []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda r: (r["alipay_at"] or "", r["id"]))
+        keep = members[0]
+        kept.append(keep["nickname"])
+        for r in members[1:]:
+            reason = "重复收款码 · 与「%s」相同 · %s" % (keep["nickname"], now)
+            conn.execute("UPDATE users SET lottery_lock=? WHERE id=?", (reason, r["id"]))
+            if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (r["id"],)).fetchone():
+                locked.append(r["nickname"] + "（已抽·保留待核对）")
+            else:
+                conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (r["id"],))
+                conn.execute("UPDATE users SET alipay_qr=NULL,alipay_at=NULL,alipay_sha=NULL,alipay_txt_sha=NULL WHERE id=?", (r["id"],))
+                try:
+                    os.remove(os.path.join(UPLOADS, os.path.basename(r["alipay_qr"])))
+                except OSError:
+                    pass
+                locked.append(r["nickname"])
+    if locked:
+        _audit(conn, None, "重复码锁盘",
+               "巡检保留最早「%s」；锁定「%s」" % ("、".join(kept), "、".join(locked)))
 
 
 def lottery_state(uid):
@@ -658,7 +726,7 @@ def lottery_state(uid):
         spin_cnt = conn.execute("SELECT COUNT(*) c FROM lottery_spins").fetchone()["c"]
         me = None
         if uid is not None:
-            u = conn.execute("SELECT nickname,alipay_qr,is_admin FROM users WHERE id=?", (uid,)).fetchone()
+            u = conn.execute("SELECT nickname,alipay_qr,is_admin,lottery_lock FROM users WHERE id=?", (uid,)).fetchone()
             if u:
                 entered = conn.execute(
                     "SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)
@@ -672,6 +740,7 @@ def lottery_state(uid):
                     "amount": sp["amount"] if sp else None,
                     "paidAt": sp["paid_at"] if sp else None,  # 仅本人可见自己的返款状态
                     "isAdmin": bool(u["is_admin"]),
+                    "locked": bool(u["lottery_lock"]),  # 风控⑫：本人锁盘状态（原因仅站长可见）
                 }
     return {
         "entryCount": cnt,
@@ -706,6 +775,36 @@ def lottery_upload(uid, image, qr_text=None):
             return None, closed, 403
         if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
             return None, "已抽奖，收款码已锁定用于发放奖金", 403
+        # 风控⑫：已锁盘帐号禁止再上传（须站长解锁）
+        lk = conn.execute("SELECT lottery_lock FROM users WHERE id=?", (uid,)).fetchone()
+        if lk and lk["lottery_lock"]:
+            return None, "转盘已锁定：检测到重复收款码，请联系站长处理", 403
+        now = datetime.now(BJT).isoformat()
+        sha = hashlib.sha256(raw).hexdigest()
+        # 内容指纹：上传端 jsQR 解码出的 QR 文本（归一化去首尾空白；非法/超长视为未提供）
+        txt_sha = None
+        if isinstance(qr_text, str):
+            t = qr_text.strip()
+            if 1 <= len(t) <= 512:
+                txt_sha = hashlib.sha256(t.encode("utf-8")).hexdigest()
+        # 风控⑫：与其他帐号的收款码字节相同或内容相同 → 锁盘 + 清除本帐号多余码图/报名，拒收新图
+        dup = conn.execute(
+            "SELECT nickname FROM users WHERE id<>? AND alipay_qr IS NOT NULL"
+            " AND (alipay_sha=? OR (? IS NOT NULL AND alipay_txt_sha=?))",
+            (uid, sha, txt_sha, txt_sha)).fetchone()
+        if dup:
+            old = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (uid,)).fetchone()
+            reason = "重复收款码 · 与「%s」相同 · %s" % (dup["nickname"], now)
+            conn.execute("UPDATE users SET lottery_lock=? WHERE id=?", (reason, uid))
+            conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (uid,))
+            conn.execute("UPDATE users SET alipay_qr=NULL,alipay_at=NULL,alipay_sha=NULL,alipay_txt_sha=NULL WHERE id=?", (uid,))
+            _audit(conn, uid, "重复码锁盘", "与「%s」的收款码相同，转盘已锁定并清除多余码图" % dup["nickname"])
+            if old and old["alipay_qr"]:
+                try:
+                    os.remove(os.path.join(UPLOADS, os.path.basename(old["alipay_qr"])))
+                except OSError:
+                    pass
+            return None, "该收款码已被其他帐号使用，转盘已锁定（每人限一份奖金）", 403
         fname = "alipay_%d%s" % (uid, ext)
         os.makedirs(UPLOADS, exist_ok=True)
         for old in os.listdir(UPLOADS):
@@ -716,15 +815,8 @@ def lottery_upload(uid, image, qr_text=None):
                     pass
         with open(os.path.join(UPLOADS, fname), "wb") as f:
             f.write(raw)
-        now = datetime.now(BJT).isoformat()
-        # 内容指纹：上传端 jsQR 解码出的 QR 文本（归一化去首尾空白；非法/超长视为未提供）
-        txt_sha = None
-        if isinstance(qr_text, str):
-            t = qr_text.strip()
-            if 1 <= len(t) <= 512:
-                txt_sha = hashlib.sha256(t.encode("utf-8")).hexdigest()
         conn.execute("UPDATE users SET alipay_qr=?, alipay_at=?, alipay_sha=?, alipay_txt_sha=? WHERE id=?",
-                     (fname, now, hashlib.sha256(raw).hexdigest(), txt_sha, uid))
+                     (fname, now, sha, txt_sha, uid))
         conn.execute("INSERT OR IGNORE INTO lottery_entries (user_id,created_at) VALUES (?,?)", (uid, now))
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
     return {"ok": True, "entered": True, "entryCount": cnt}, None, 200
@@ -752,6 +844,10 @@ def lottery_spin(uid):
         _, _, closed = _lottery_controls(conn)
         if closed:
             return None, closed, 403
+        # 风控⑫：锁盘帐号禁止抽奖
+        lk = conn.execute("SELECT lottery_lock FROM users WHERE id=?", (uid,)).fetchone()
+        if lk and lk["lottery_lock"]:
+            return None, "转盘已锁定：检测到重复收款码，请联系站长处理", 403
         if not conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)).fetchone():
             return None, "请先上传收款码报名再抽奖", 403
         if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
@@ -767,9 +863,14 @@ def lottery_admin_list(uid):
         if not _is_site_admin(conn, uid):
             return None, "仅站长可查看报名名单", 403
         rows = conn.execute(
-            "SELECT e.user_id,u.nickname,u.alipay_at,u.alipay_sha,u.alipay_txt_sha,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
+            "SELECT e.user_id,u.nickname,u.alipay_at,u.alipay_sha,u.alipay_txt_sha,u.lottery_lock,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
             " JOIN users u ON u.id=e.user_id"
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
+        ).fetchall()
+        # 风控⑫：被锁盘且已无报名的帐号（码图已清除）单列，供站长解锁
+        locked_rows = conn.execute(
+            "SELECT id,nickname,lottery_lock FROM users WHERE lottery_lock IS NOT NULL"
+            " AND id NOT IN (SELECT user_id FROM lottery_entries) ORDER BY id"
         ).fetchall()
         lim = conn.execute("SELECT v FROM lottery_meta WHERE k='budget_limit'").fetchone()
         ctrl, _, _ = _lottery_controls(conn)
@@ -792,7 +893,7 @@ def lottery_admin_list(uid):
         "participants": [
             {"uid": r["user_id"], "nickname": r["nickname"],
              "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"],
-             "paidAt": r["paid_at"],
+             "paidAt": r["paid_at"], "locked": r["lottery_lock"],
              "dupWith": [n for n in by_sha.get(r["alipay_sha"], []) if n != r["nickname"]]
                         if r["alipay_sha"] else [],
              "dupText": [n for n in by_txt.get(r["alipay_txt_sha"], [])
@@ -800,6 +901,8 @@ def lottery_admin_list(uid):
                         if r["alipay_txt_sha"] else []}
             for r in rows
         ],
+        "lockedUsers": [{"uid": r["id"], "nickname": r["nickname"], "locked": r["lottery_lock"]}
+                        for r in locked_rows],
         "budget": {
             "ev": ev,                                   # 每次抽奖期望支出
             "expected": round(ev * len(rows), 2),       # 报名人数 × 期望
@@ -868,6 +971,19 @@ def lottery_set_paid(uid, target_uid, paid):
         _audit(conn, uid, "标记返款" if paid else "撤销返款",
                "%s ¥%d" % (row["nickname"], row["amount"]))
     return {"ok": True, "uid": target_uid, "paidAt": paid_at}, None, 200
+
+
+def lottery_unlock(uid, target_uid):
+    """风控⑫：站长解除重复码锁盘（误判纠错用）；解锁后若再传同码仍会重新锁盘。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可解除锁定", 403
+        row = conn.execute("SELECT nickname,lottery_lock FROM users WHERE id=?", (target_uid,)).fetchone()
+        if not row or not row["lottery_lock"]:
+            return None, "该帐号未被锁定", 400
+        conn.execute("UPDATE users SET lottery_lock=NULL WHERE id=?", (target_uid,))
+        _audit(conn, uid, "解除锁定", "「%s」重复码锁盘已解除" % row["nickname"])
+    return {"ok": True, "uid": target_uid}, None, 200
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1097,10 +1213,11 @@ class Handler(BaseHTTPRequestHandler):
         m_upload = path == "/api/lottery/upload"
         m_spin = path == "/api/lottery/spin"
         m_paid = path == "/api/lottery/paid"
+        m_unlock = path == "/api/lottery/unlock"
         m_budget = path == "/api/lottery/budget"
         m_controls = path == "/api/lottery/controls"
         if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
-                or m_upload or m_spin or m_paid or m_budget or m_controls):
+                or m_upload or m_spin or m_paid or m_unlock or m_budget or m_controls):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
@@ -1220,6 +1337,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "uid 无效"})
                 return
             data, err, code = lottery_set_paid(uid, target, bool(payload.get("paid")))
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_unlock:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            try:
+                target = int(payload.get("uid"))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "uid 无效"})
+                return
+            data, err, code = lottery_unlock(uid, target)
             self._json(code, data if err is None else {"error": err})
             return
         if m_budget:

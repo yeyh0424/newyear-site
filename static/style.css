@@ -683,6 +683,19 @@ body.loading #ownerName2, body.loading #treeId {
   font-size: 12px; font-weight: 700; color: #8f1d22;
   background: rgba(179, 36, 42, .12); border: 1px dashed rgba(179, 36, 42, .5);
 }
+/* 风控⑫：重复码锁盘（徽章 + 锁定帐号区 + 解锁按钮） */
+.la-lock { border-style: solid; }
+.la-locked { margin-top: 16px; }
+.la-locked-list { display: flex; flex-direction: column; gap: 8px; }
+.la-locked-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: 10px;
+  background: rgba(179, 36, 42, .06); border: 1px solid rgba(179, 36, 42, .3);
+}
+.la-locked-row b { color: #8f1d22; }
+.la-locked-reason { flex: 1; min-width: 180px; font-size: 12px; color: #7a5c44; }
+.la-unlock-btn { border-color: #b3a482; background: none; color: #7a5a4d; }
+.la-unlock-btn:hover:not(:disabled) { background: rgba(46, 125, 50, .1); }
 /* 活动开关/截止提示（抽奖页） */
 .lottery-notice {
   margin: 10px auto; max-width: 420px; padding: 8px 14px; border-radius: 10px;

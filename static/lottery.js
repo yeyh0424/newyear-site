@@ -468,6 +468,10 @@
   function spinBlocked() {
     return !!(state && (state.paused || spinNotStarted() || spinOver()));
   }
+  // 风控⑫：本人因重复收款码被锁盘（原因仅站长可见，页面只提示联系站长）
+  function locked() {
+    return !!(state && state.me && state.me.locked);
+  }
 
   function render() {
     const me = state.me;
@@ -475,7 +479,10 @@
     // 报名/抽奖双窗口提示（两窗口独立，各自到点自动开关）
     const closed = signupClosed();
     const notice = $("lotteryNotice");
-    if (state.paused) {
+    if (locked()) {
+      notice.textContent = "🔒 转盘已锁定：检测到您的收款码与其他帐号重复，多余码图已清除。每人限一份奖金，如有疑问请联系站长。";
+      notice.hidden = false;
+    } else if (state.paused) {
       notice.textContent = "⏸ 活动已暂停，请稍后再来";
       notice.hidden = false;
     } else if (notStarted()) {
@@ -526,13 +533,13 @@
       ticker.hidden = true;
     }
     $("loginHint").hidden = !!me;
-    $("uploadBox").hidden = !me || me.entered || closed;
-    $("wheelBox").hidden = !me || !me.entered || me.spun;
+    $("uploadBox").hidden = !me || me.entered || closed || locked();
+    $("wheelBox").hidden = !me || !me.entered || me.spun || locked();
     $("myPrizeBox").hidden = !me || !me.spun;
     $("adminBox").hidden = !me || !me.isAdmin;
     if (!spinning) {
-      $("spinBtn").disabled = spinBlocked();
-      $("spinBtn").textContent = spinBlocked() ? (state.paused ? "已暂停" : spinNotStarted() ? "未开始" : "已截止") : "抽奖";
+      $("spinBtn").disabled = spinBlocked() || locked();
+      $("spinBtn").textContent = locked() ? "已锁定" : spinBlocked() ? (state.paused ? "已暂停" : spinNotStarted() ? "未开始" : "已截止") : "抽奖";
     }
     if (me && me.spun) {
       $("myAmount").textContent = "¥" + me.amount;

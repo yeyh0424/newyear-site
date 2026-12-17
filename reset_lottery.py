@@ -113,6 +113,8 @@ def main():
                 sets.append("alipay_sha=NULL")
             if "alipay_txt_sha" in ucols:
                 sets.append("alipay_txt_sha=NULL")  # 内容指纹一并归零
+            if "lottery_lock" in ucols:
+                sets.append("lottery_lock=NULL")  # 重复码锁盘一并解除
             conn.execute("UPDATE users SET " + ", ".join(sets))
 
         left = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"] \

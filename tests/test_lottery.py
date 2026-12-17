@@ -3,6 +3,7 @@
 覆盖 收款码上传校验/报名/撤回/每人一次 spin/站长台账/概率分布。
 绝不触碰生产 8804 的抽奖数据。跑完自清理。"""
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -169,16 +170,16 @@ def main():
         check("file-on-disk", os.path.isfile(fB) and open(fB, "rb").read() == PNG)
         s, b, _ = upload(ckB, PNG, ip="10.9.1.5")
         check("upload-cooldown-429", s == 429, (s, b))
-        s, b, _ = upload(ckC, PNG, ip="10.9.1.6")
+        s, b, _ = upload(ckC, PNG + b"\x0c", ip="10.9.1.6")  # 风控⑫：各帐号须不同码图，同码会被锁盘
         check("second-entry", s == 200 and b["entryCount"] == 2, (s, b))
         s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckC)
         fC = os.path.join(tmp, "data", "uploads", "alipay_%d.png" % uidC)
         check("withdraw", s == 200 and not os.path.exists(fC), (s, b))
         s, b, _ = req("GET", "/api/lottery")
         check("withdraw-count", b["entryCount"] == 1, b)
-        s, b, _ = upload(ckC, PNG, ip="10.9.1.7")
+        s, b, _ = upload(ckC, PNG + b"\x0c", ip="10.9.1.7")
         check("rejoin", s == 200 and b["entryCount"] == 2, (s, b))
-        s, b, _ = upload(ckA, PNG, ip="10.9.1.8")
+        s, b, _ = upload(ckA, PNG + b"\x0a", ip="10.9.1.8")
         check("admin-join", s == 200 and b["entryCount"] == 3, (s, b))
         s, b, _ = upload(ckD, GIF, mime="gif", ip="10.9.1.9")
         fD = os.path.join(tmp, "data", "uploads", "alipay_%d.gif" % uidD)
@@ -224,10 +225,9 @@ def main():
         parts = {p["uid"]: p for p in b.get("participants", [])}
         check("admin-list-ok", s == 200 and len(parts) == 4
               and parts[uidB]["amount"] == amtB and parts[uidD]["amount"] is None, (s, b))
-        # 风控①：B/C/A 传同一张 PNG → 互相标重复；D 传 GIF → 无重复
-        check("dup-detect", set(parts[uidB]["dupWith"]) == {bA["nickname"], bC["nickname"]}
-              and set(parts[uidC]["dupWith"]) == {bA["nickname"], bB["nickname"]}
-              and parts[uidD]["dupWith"] == [], parts)
+        # 风控⑫：各帐号上传互不相同的码图 → 无重复标红、无人被锁（同码跨帐号会直接锁盘清除）
+        check("dup-detect", all(p["dupWith"] == [] and p["dupText"] == [] and p["locked"] is None
+                                for p in parts.values()), parts)
         # 风控②：预算看板形状（ev=13.35，expected=人数×ev，actual=已抽总额）
         bud = b.get("budget") or {}
         check("budget-shape", bud.get("ev") == 13.35 and bud.get("expected") == 53.4
@@ -291,6 +291,9 @@ def main():
         check("lottery-page-contentdup", "jsqr.js" in html)
         check("lottery-js-contentdup", s == 200 and "decodeQrText" in js and "qrText" in js
               and "jsQR" in js and "willReadFrequently" in js, s)
+        # 风控⑫：锁盘前端标记（locked 状态隐藏上传/转盘 + 锁定公告 + 按钮文案）
+        check("lottery-js-lock", s == 200 and "function locked" in js and "转盘已锁定" in js
+              and "已锁定" in js and "state.me.locked" in js, s)
         s, b, _ = req("GET", "/jsqr.js")
         jq = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("jsqr-served", s == 200 and "jsQR" in jq and len(jq) > 100000, s)
@@ -318,6 +321,9 @@ def main():
               and 'id="startHour"' in body and 'id="startMin"' in body
               and 'id="deadlineHour"' in body and 'id="deadlineMin"' in body
               and "24 小时制" in body, body[:200])
+        # 风控⑫：锁定帐号区（码图已清、无报名记录，站长可解除锁定）
+        check("admin-page-lock", 'id="laLocked"' in body and 'id="laLockedList"' in body
+              and "锁定帐号" in body, body[:200])
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
@@ -333,6 +339,9 @@ def main():
               and "freshEntry" in js and "30000" in js, s)
         check("admin-js-contentdup", s == 200 and "dupText" in js and "码内容相同" in js
               and "码内容重复" in js, s)
+        check("admin-js-lock", s == 200 and "/api/lottery/unlock" in js and "unlockUid" in js
+              and "renderLocked" in js and "lockedUsers" in js and "解除锁定" in js
+              and "la-lock" in js and "锁定" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
         def paid(cookie, target, flag=True):
@@ -396,7 +405,7 @@ def main():
         check("controls-pause-ok", s == 200 and b.get("paused") is True, (s, b))
         s, b, _ = req("GET", "/api/lottery")
         check("controls-public", b["paused"] is True and b["deadline"] is None, b)
-        s, b, _ = upload(ckE, PNG, ip="10.9.3.1")
+        s, b, _ = upload(ckE, PNG + b"\x0e", ip="10.9.3.1")
         check("pause-upload-403", s == 403 and "暂停" in b.get("error", ""), (s, b))
         s, b, _ = spin(ckD)  # D 已报名未抽
         check("pause-spin-403", s == 403 and "暂停" in b.get("error", ""), (s, b))
@@ -406,27 +415,27 @@ def main():
         s, b, _ = spin(ckD)
         check("resume-spin-ok", s == 200 and b.get("amount") in AMOUNTS, (s, b))
         s, b, _ = setctl(ckA, False, "2020-01-01T00:00")  # 过去截止 → 锁
-        s, b, _ = upload(ckE, PNG, ip="10.9.3.2")
+        s, b, _ = upload(ckE, PNG + b"\x0e", ip="10.9.3.2")
         check("deadline-upload-403", s == 403 and "截止" in b.get("error", ""), (s, b))
         s, b, _ = setctl(ckA, False, None)
         check("controls-clear-ok", s == 200 and b.get("paused") is False
               and b.get("deadline") is None, (s, b))
 
         # 控制④＋窗口分离①：报名开始/截止只管报名；抽奖不受报名窗口限制（仅暂停可停）
-        s, b, _ = upload(ckE, PNG, ip="10.9.4.1")  # E 在窗口开放时报名（第 5 人）
+        s, b, _ = upload(ckE, PNG + b"\x0e", ip="10.9.4.1")  # E 在窗口开放时报名（第 5 人）
         check("signup-e-join", s == 200 and b["entryCount"] == 5, (s, b))
         s, b, _ = setctl(ckA, False, None, "2027-06-01T00:00")
         check("controls-start-ok", s == 200 and (b.get("startAt") or "").startswith("2027-06-01T00:00"), (s, b))
         s, b, _ = req("GET", "/api/lottery")
         check("start-public", (b.get("startAt") or "").startswith("2027-06-01T00:00"), b)
-        s, b, _ = upload(ckE, PNG, ip="10.9.4.2")
+        s, b, _ = upload(ckE, PNG + b"\x0e", ip="10.9.4.2")
         check("start-upload-403", s == 403 and "尚未开始" in b.get("error", ""), (s, b))
         s, b, _ = spin(ckE)  # 报名未开始，但已报名者抽奖不受影响
         check("start-spin-open", s == 200 and b.get("amount") in AMOUNTS, (s, b))
         s, b, _ = setctl(ckA, False, "2027-01-01T00:00", "2027-06-01T00:00")
         check("start-after-deadline-400", s == 400, (s, b))
         s, b, _ = setctl(ckA, False, None, "2020-01-01T00:00")  # 过去开始 → 报名开放
-        s, b, _ = upload(ckE, PNG, ip="10.9.4.3")
+        s, b, _ = upload(ckE, PNG + b"\x0e", ip="10.9.4.3")
         check("past-start-open", s == 403 and "锁定" in b.get("error", "")
               and "尚未开始" not in b.get("error", ""), (s, b))
         s, b, _ = setctl(ckA, False, "2020-01-01T00:00", None)  # 报名已截止
@@ -446,7 +455,7 @@ def main():
         s, b, _ = req("GET", "/api/lottery")
         check("spinwin-public", (b.get("spinStartAt") or "").startswith("2027-06-01T00:00")
               and b.get("spinDeadline") is None, b)
-        s, b, _ = upload(ckF, PNG, ip="10.9.5.3")  # 抽奖未开始不影响报名（第 6 人）
+        s, b, _ = upload(ckF, PNG + b"\x0f", ip="10.9.5.3")  # 抽奖未开始不影响报名（第 6 人）
         check("spinwin-upload-open", s == 200 and b["entryCount"] == 6, (s, b))
         s, b, _ = spin(ckF)
         check("spinwin-spin-403", s == 403 and "抽奖尚未开始" in b.get("error", ""), (s, b))
@@ -458,7 +467,7 @@ def main():
         s, b, _ = setctl(ckA, False, None, None, None, "2020-01-01T00:00")  # 抽奖已截止
         s, b, _ = spin(ckF)
         check("spinwin-deadline-403", s == 403 and "抽奖已截止" in b.get("error", ""), (s, b))
-        s, b, _ = upload(ckG, PNG, ip="10.9.5.4")  # 抽奖截止不影响报名（第 7 人）
+        s, b, _ = upload(ckG, PNG + b"\x07", ip="10.9.5.4")  # 抽奖截止不影响报名（第 7 人）
         check("spinwin-deadline-upload-open", s == 200 and b["entryCount"] == 7, (s, b))
         s, b, _ = setctl(ckA, False, None, None, "2027-06-01T00:00", "2027-01-01T00:00")
         check("spinwin-after-deadline-400", s == 400, (s, b))
@@ -509,7 +518,7 @@ def main():
         check("reset-state-zero", s == 200 and b["entryCount"] == 0
               and b["spinCount"] == 0 and b["results"] == [], b)
 
-        # 风控⑪：内容级重复检测（跨帐号同码不同图：重截图/重压缩后字节 SHA 不同，QR 解码内容相同）
+        # 风控⑪⑫：内容级检测 + 锁盘机制（跨帐号同码 → 锁后来者并清除多余码，保留最早报名者）
         QR_TXT = "https://qr.alipay.com/tsx-content-dup-demo"
         sH, bH, ckH = register("转盘庚%d" % stamp, "10.9.6.1")
         sI, bI, ckI = register("转盘辛%d" % stamp, "10.9.6.2")
@@ -519,6 +528,7 @@ def main():
               (sH, sI, sJ, sK))
         uidH, uidI = uid_of(bH["nickname"]), uid_of(bI["nickname"])
         uidJ, uidK = uid_of(bJ["nickname"]), uid_of(bK["nickname"])
+        nH = bH["nickname"]
 
         def txt_sha_of(uid):
             conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
@@ -527,6 +537,17 @@ def main():
             finally:
                 conn.close()
 
+        def lock_of(uid):
+            conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+            try:
+                return conn.execute("SELECT lottery_lock FROM users WHERE id=?", (uid,)).fetchone()[0]
+            finally:
+                conn.close()
+
+        def has_file(uid):
+            d = os.path.join(tmp, "data", "uploads")
+            return any(f.startswith("alipay_%d." % uid) for f in os.listdir(d))
+
         # 非法 qrText（非字符串/超长/纯空白）一律视为未提供，不影响上传
         s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.11", qr_text=123)
         check("contentdup-nonstr-ok", s == 200, (s, b))
@@ -534,28 +555,109 @@ def main():
         check("contentdup-overlong-ok", s == 200, (s, b))
         s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.13", qr_text="   ")
         check("contentdup-bad-ignored", s == 200 and txt_sha_of(uidJ) is None, (s, txt_sha_of(uidJ)))
-        # H/I 同内容不同字节（I 带首尾空白 → 归一化后同 SHA）；K 与 H 字节也相同；J 内容不同
+        # H 先报名（保留）；I 字节不同但内容相同（带首尾空白 → 归一化后同 SHA）→ 锁盘拒收
         s, b, _ = upload(ckH, PNG + b"\x01", ip="10.9.6.14", qr_text=QR_TXT)
-        s2, b2, _ = upload(ckI, PNG + b"\x02\x03", ip="10.9.6.15", qr_text="  " + QR_TXT + "\n")
-        s3, b3, _ = upload(ckK, PNG + b"\x01", ip="10.9.6.16", qr_text=QR_TXT)
-        s4, b4, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.17", qr_text="https://qr.alipay.com/other")
-        check("contentdup-upload", s == s2 == s3 == s4 == 200 and b4["entryCount"] == 4,
-              (s, s2, s3, s4, b4))
+        check("contentdup-first-ok", s == 200 and b["entryCount"] == 2, (s, b))  # J 已在前面报名
+        s, b, _ = upload(ckI, PNG + b"\x02\x03", ip="10.9.6.15", qr_text="  " + QR_TXT + "\n")
+        check("lock-content-403", s == 403 and "锁定" in b.get("error", ""), (s, b))
+        check("lock-content-cleared", lock_of(uidI) and nH in lock_of(uidI)
+              and not has_file(uidI) and txt_sha_of(uidI) is None, lock_of(uidI))
+        # K 与 H 字节级同图 → 同样锁盘（字节级兜底，不依赖客户端 qrText）
+        s, b, _ = upload(ckK, PNG + b"\x01", ip="10.9.6.16", qr_text=None)
+        check("lock-byte-403", s == 403 and "锁定" in b.get("error", ""), (s, b))
+        check("lock-byte-cleared", lock_of(uidK) and not has_file(uidK), lock_of(uidK))
+        # J 内容不同 → 正常报名
+        s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.17", qr_text="https://qr.alipay.com/other")
+        check("contentdup-upload", s == 200 and b["entryCount"] == 2, (s, b))
+        check("contentdup-normalize", txt_sha_of(uidH) == hashlib.sha256(QR_TXT.encode()).hexdigest()
+              and txt_sha_of(uidH) != txt_sha_of(uidJ)
+              and len(txt_sha_of(uidH) or "") == 64, (txt_sha_of(uidH), txt_sha_of(uidJ)))
+        # 锁盘帐号：抽奖 / 换一张不同的码再传 均被拒（须站长解锁）
+        s, b, _ = spin(ckI)
+        check("lock-spin-403", s == 403 and "锁定" in b.get("error", ""), (s, b))
+        s, b, _ = upload(ckI, PNG + b"\x09", ip="10.9.6.18", qr_text="https://qr.alipay.com/i-own")
+        check("lock-upload-still-403", s == 403 and "锁定" in b.get("error", ""), (s, b))
+        # me.locked 仅本人可见；公开 API 不泄漏锁定状态/原因/锁定名单
+        s, b, _ = req("GET", "/api/lottery", cookie=ckI)
+        s2, b2, _ = req("GET", "/api/lottery", cookie=ckH)
+        check("lock-me-self", b["me"]["locked"] is True and b2["me"]["locked"] is False, (b, b2))
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
         parts = {p["uid"]: p for p in b.get("participants", [])}
-        nH, nI, nJ, nK = bH["nickname"], bI["nickname"], bJ["nickname"], bK["nickname"]
-        # dupWith=字节级；dupText=内容级且排除已按字节标红者（H/K 互标字节重复，I 只标内容重复）
-        check("contentdup-detect",
-              set(parts[uidH]["dupText"]) == {nI} and set(parts[uidH]["dupWith"]) == {nK}
-              and set(parts[uidI]["dupText"]) == {nH, nK} and parts[uidI]["dupWith"] == []
-              and set(parts[uidK]["dupText"]) == {nI} and set(parts[uidK]["dupWith"]) == {nH}
-              and parts[uidJ]["dupText"] == [] and parts[uidJ]["dupWith"] == [], parts)
-        check("contentdup-normalize", txt_sha_of(uidH) == txt_sha_of(uidI)
-              and txt_sha_of(uidH) != txt_sha_of(uidJ)
-              and len(txt_sha_of(uidH) or "") == 64, (txt_sha_of(uidH), txt_sha_of(uidI)))
+        locked = {u["uid"]: u for u in b.get("lockedUsers", [])}
+        check("lock-admin-view", len(parts) == 2 and parts[uidH]["locked"] is None
+              and parts[uidH]["dupWith"] == [] and parts[uidH]["dupText"] == []
+              and set(locked) == {uidI, uidK}
+              and nH in locked[uidI]["locked"] and nH in locked[uidK]["locked"], (parts, locked))
         s, b, _ = req("GET", "/api/lottery")
         check("contentdup-not-public", "dupText" not in json.dumps(b)
               and "txt_sha" not in json.dumps(b) and "qrText" not in json.dumps(b), b)
+        check("lock-not-public", "locked" not in json.dumps(b)
+              and "lottery_lock" not in json.dumps(b) and "lockedUsers" not in json.dumps(b), b)
+
+        # 站长解锁（误判纠错）：鉴权 + 解锁 + 再传同码重新锁盘 + 换不同码可报名
+        def unlock(cookie, target):
+            return req("POST", "/api/lottery/unlock", {"uid": target}, cookie=cookie)
+
+        s, b, _ = unlock(None, uidI)
+        check("unlock-anon-401", s == 401, (s, b))
+        s, b, _ = unlock(ckJ, uidI)
+        check("unlock-peer-403", s == 403, (s, b))
+        s, b, _ = unlock(ckA, uidH)  # H 未被锁定
+        check("unlock-notlocked-400", s == 400, (s, b))
+        s, b, _ = unlock(ckA, 99999)
+        check("unlock-none-400", s == 400, (s, b))
+        s, b, _ = unlock(ckA, uidI)
+        s2, b2, _ = req("GET", "/api/lottery", cookie=ckI)
+        check("unlock-ok", s == 200 and b.get("ok") and b2["me"]["locked"] is False, (s, b, b2))
+        s, b, _ = upload(ckI, PNG + b"\x02\x03", ip="10.9.6.19", qr_text=QR_TXT)
+        check("unlock-relock-403", s == 403 and lock_of(uidI), (s, b))
+        s, b, _ = unlock(ckA, uidK)
+        s2, b2, _ = upload(ckK, PNG + b"\x05", ip="10.9.6.20", qr_text="https://qr.alipay.com/k-own")
+        check("unlock-rejoin", s == 200 and s2 == 200 and b2["entryCount"] == 3, (s, s2, b2))
+
+        # 启动巡检：存量重复码（锁盘功能上线前已并存）→ 保留最早，未抽者锁+清，已抽者保留记录待核对
+        sys.path.insert(0, tmp)
+        import server as srv
+        shaH = hashlib.sha256(PNG + b"\x01").hexdigest()
+        shaJ = hashlib.sha256(PNG + b"\x04").hexdigest()
+        conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+        conn.row_factory = sqlite3.Row  # _sweep_dup_codes 按列名取行（与服务端 db() 一致）
+        try:
+            # I 伪造存量报名：与 H 字节/内容相同但晚于 H（H 04:00 / I 05:00）
+            conn.execute("UPDATE users SET alipay_at='2026-12-18T04:00:00+08:00' WHERE id=?", (uidH,))
+            conn.execute("UPDATE users SET alipay_qr=?, alipay_at='2026-12-18T05:00:00+08:00',"
+                         " alipay_sha=?, alipay_txt_sha=?, lottery_lock=NULL WHERE id=?",
+                         ("alipay_%d.png" % uidI, shaH, txt_sha_of(uidH), uidI))
+            conn.execute("INSERT OR IGNORE INTO lottery_entries (user_id,created_at) VALUES (?,?)",
+                         (uidI, "2026-12-18T05:00:00+08:00"))
+            with open(os.path.join(tmp, "data", "uploads", "alipay_%d.png" % uidI), "wb") as f:
+                f.write(PNG + b"\x01")
+            # K 伪造已抽的重复码：与 J 字节相同但晚于 J（J 04:30 / K 05:30）
+            conn.execute("UPDATE users SET alipay_at='2026-12-18T04:30:00+08:00' WHERE id=?", (uidJ,))
+            conn.execute("UPDATE users SET alipay_sha=?, alipay_at='2026-12-18T05:30:00+08:00' WHERE id=?",
+                         (shaJ, uidK))
+            conn.execute("INSERT OR IGNORE INTO lottery_spins (user_id,amount,spun_at) VALUES (?,?,?)",
+                         (uidK, 5, "2026-12-18T05:40:00+08:00"))
+            conn.commit()
+            srv._sweep_dup_codes(conn)
+            conn.commit()
+            rowI = conn.execute("SELECT lottery_lock,alipay_qr FROM users WHERE id=?", (uidI,)).fetchone()
+            rowH = conn.execute("SELECT lottery_lock,alipay_qr FROM users WHERE id=?", (uidH,)).fetchone()
+            eI = conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uidI,)).fetchone()
+            rowK = conn.execute("SELECT lottery_lock,alipay_qr FROM users WHERE id=?", (uidK,)).fetchone()
+            spK = conn.execute("SELECT amount FROM lottery_spins WHERE user_id=?", (uidK,)).fetchone()
+            eK = conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uidK,)).fetchone()
+        finally:
+            conn.close()
+        check("sweep-keep-earliest", rowI[0] and nH in rowI[0] and rowI[1] is None and eI is None
+              and not has_file(uidI) and rowH[0] is None and rowH[1] is not None,
+              (tuple(rowI), tuple(rowH), eI))
+        check("sweep-spun-kept", rowK[0] and rowK[1] is not None
+              and spK and spK[0] == 5 and eK is not None and has_file(uidK), (tuple(rowK), spK, eK))
+        s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        check("sweep-audit", any(a["action"] == "重复码锁盘" and a["actor"] == "系统"
+                                 and "已抽·保留待核对" in (a.get("detail") or "")
+                                 for a in b.get("audit", [])), b.get("audit"))
         # 撤回同步清内容指纹
         s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckJ)
         conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
@@ -565,15 +667,17 @@ def main():
         finally:
             conn.close()
         check("contentdup-withdraw-clear", s == 200 and row[0] is None and row[1] is None, (s, row))
-        # 清场脚本同步清内容指纹列
+        # 清场脚本同步清内容指纹列与锁盘状态
         r = subprocess.run([sys.executable, "-X", "utf8", "reset_lottery.py", "--yes"],
                            cwd=tmp, env=env, capture_output=True, timeout=60)
         conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
         try:
             left = conn.execute("SELECT COUNT(*) FROM users WHERE alipay_txt_sha IS NOT NULL").fetchone()[0]
+            lk = conn.execute("SELECT COUNT(*) FROM users WHERE lottery_lock IS NOT NULL").fetchone()[0]
         finally:
             conn.close()
         check("reset-txt-sha", r.returncode == 0 and left == 0, (r.returncode, left))
+        check("reset-lock-clear", r.returncode == 0 and lk == 0, (r.returncode, lk))
 
         # 概率分布（直接调纯函数 2 万次，±2% 容差）
         sys.path.insert(0, tmp)
