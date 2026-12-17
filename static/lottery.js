@@ -82,6 +82,7 @@
   let rotation = 0;           // 弧度，顺时针
   let spinning = false;
   let bulbPhase = 0;
+  let winSlot = null, winGlow = 0;   // 落针后中奖格高光
 
   const FACE = {
     100: { bg: "#f7c948", fg: "#8f1d22", tag: "👑" },
@@ -194,6 +195,19 @@
     ctx.save();
     ctx.rotate(rotation);
     ctx.drawImage(face, -C, -C);
+    // 中奖格高光（落针后脉冲，±1 格宽保证 👑 细缝也醒目）
+    if (winSlot !== null && winGlow > 0) {
+      const a0 = -Math.PI / 2 + (winSlot - 1) * SEG;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, R_FACE, a0, a0 + 3 * SEG);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(255,246,216," + (winGlow * 0.5).toFixed(3) + ")";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(247,201,72," + Math.min(1, winGlow + 0.3).toFixed(3) + ")";
+      ctx.stroke();
+    }
     // 👑 金色细缝星闪（与灯泡交替明暗，随盘转动）
     const ca = -Math.PI / 2 + 0.5 * SEG;
     ctx.save();
@@ -236,6 +250,23 @@
 
   function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
 
+  /* 落针高光：中奖格脉冲 2.4s 后转常亮微光 + 指针落针弹跳 */
+  function pulseWin(slot) {
+    winSlot = slot;
+    if (REDUCED) { winGlow = 0.5; draw(); return; }
+    const pointerEl = document.querySelector(".wheel-pointer");
+    pointerEl.classList.add("pointer-land");
+    pointerEl.addEventListener("animationend", () => pointerEl.classList.remove("pointer-land"), { once: true });
+    const t0 = performance.now(), DUR = 2400;
+    (function pulse(now) {
+      const t = (now - t0) / DUR;
+      if (t >= 1) { winGlow = 0.3; draw(); return; }
+      winGlow = 0.35 + 0.4 * Math.abs(Math.sin(t * Math.PI * 4));
+      draw();
+      requestAnimationFrame(pulse);
+    })(t0);
+  }
+
   /* 服务端定金额 → 在同额格中随机挑一格落针 */
   function spinTo(amount, done) {
     const candidates = [];
@@ -248,37 +279,54 @@
     const start = rotation;
     let target = turns * Math.PI * 2 - center + jitter;
     while (target < start + Math.PI * 2 * 4) target += Math.PI * 2;
+    winSlot = null;
+    winGlow = 0;
     if (REDUCED) {
       rotation = target % (Math.PI * 2);
+      pulseWin(slot);
       draw();
       done();
       return;
     }
     const DUR = 4600;
-    const t0 = performance.now();
     spinning = true;
     const pointerEl = document.querySelector(".wheel-pointer");
     let lastIdx = -1, tickT = -1e9;
-    (function frame(now) {
-      const t = Math.min(1, (now - t0) / DUR);
-      rotation = start + (target - start) * easeOutCubic(t);
-      bulbPhase = Math.floor(now / 120) % 2;
-      // 指针拨弹：每掠过一格边界，指针被拨起后回落 + 一声轻响
-      const idx = Math.floor(((((-rotation) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / SEG);
-      if (idx !== lastIdx) { lastIdx = idx; tickT = now; tickSound(); }
-      const flick = Math.max(0, 1 - (now - tickT) / 130);
-      pointerEl.style.rotate = (-16 * flick) + "deg";
-      draw();
-      if (t < 1) {
-        requestAnimationFrame(frame);
-      } else {
-        spinning = false;
-        rotation = target % (Math.PI * 2);
-        pointerEl.style.rotate = "0deg";
+    function launch() {
+      const from = rotation;
+      const t0 = performance.now();
+      (function frame(now) {
+        const t = Math.min(1, (now - t0) / DUR);
+        rotation = from + (target - from) * easeOutCubic(t);
+        bulbPhase = Math.floor(now / 120) % 2;
+        // 指针拨弹：每掠过一格边界，指针被拨起后回落 + 一声轻响
+        const idx = Math.floor(((((-rotation) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / SEG);
+        if (idx !== lastIdx) { lastIdx = idx; tickT = now; tickSound(); }
+        const flick = Math.max(0, 1 - (now - tickT) / 130);
+        pointerEl.style.rotate = (-16 * flick) + "deg";
         draw();
-        done();
-      }
-    })(t0);
+        if (t < 1) {
+          requestAnimationFrame(frame);
+        } else {
+          spinning = false;
+          rotation = target % (Math.PI * 2);
+          pointerEl.style.rotate = "0deg";
+          pulseWin(slot);
+          draw();
+          // 留一拍给落针高光与指针弹跳，再弹庆祝窗
+          setTimeout(done, 900);
+        }
+      })(t0);
+    }
+    // 起手蓄力：先轻轻回拉再弹射出去（配一声低鸣）
+    const WIND = 0.16, WDUR = 260, w0 = performance.now();
+    blip(196, 0.3, "sawtooth", 0.05);
+    (function windup(now) {
+      const t = Math.min(1, (now - w0) / WDUR);
+      rotation = start - WIND * easeOutCubic(t);
+      draw();
+      if (t < 1) requestAnimationFrame(windup); else launch();
+    })(w0);
   }
 
   /* 分级庆祝：¥100 金币雨+旋转光芒 / ¥50 加币 / 其余基础双币；金额滚动定格 */
@@ -312,8 +360,31 @@
     }
     $("prizeOverlay").hidden = false;
     countUp($("prizeBig"), amount);
+    paintLuck(amount, "luckFill", "luckText");
+    const pct = luckPct(amount);
+    $("srAnnounce").textContent = "恭喜抽中 " + amount + " 元" + (pct !== null ? "，手气超过 " + pct + "% 的抽奖" : "");
     winSound(amount);
     if (navigator.vibrate) navigator.vibrate(amount >= 100 ? [60, 40, 60, 40, 120] : [50, 30, 50]);
+  }
+
+  /* 手气指数：按公示概率算百分位 P(更低)+P(同额)/2，诚实可复现 */
+  function luckPct(amount) {
+    if (!state || !state.prizes) return null;
+    let below = 0, eq = 0;
+    for (const p of state.prizes) {
+      if (p.amount < amount) below += p.prob;
+      else if (p.amount === amount) eq = p.prob;
+    }
+    return Math.round((below + eq / 2) * 1000) / 10;
+  }
+  function paintLuck(amount, fillId, textId) {
+    const pct = luckPct(amount);
+    if (pct === null) return;
+    $(textId).textContent = "🍀 手气超过 " + pct + "% 的抽奖（按公示概率）";
+    const fill = $(fillId);
+    if (REDUCED) { fill.style.width = pct + "%"; return; }
+    fill.style.width = "0%";
+    requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.width = pct + "%"; }));
   }
 
   function countUp(el, amount) {
@@ -356,7 +427,10 @@
     $("wheelBox").hidden = !me || !me.entered || me.spun;
     $("myPrizeBox").hidden = !me || !me.spun;
     $("adminBox").hidden = !me || !me.isAdmin;
-    if (me && me.spun) $("myAmount").textContent = "¥" + me.amount;
+    if (me && me.spun) {
+      $("myAmount").textContent = "¥" + me.amount;
+      paintLuck(me.amount, "luckFill2", "luckText2");
+    }
     // 概率公示表
     const tb = $("prizeTable").querySelector("tbody");
     tb.textContent = "";
@@ -452,19 +526,21 @@
     return Math.floor(d / 86400000) + " 天前";
   }
 
-  /* 跨年倒计时（北京时间 2027-01-01 00:00） */
+  /* 跨年倒计时（北京时间 2027-01-01 00:00），精确到秒 */
   const NY_TARGET = new Date("2027-01-01T00:00:00+08:00").getTime();
   function tickCountdown() {
+    if (document.hidden) return;
     const el = $("nyCountdown");
     const d = NY_TARGET - Date.now();
     if (d <= 0) { el.textContent = "🎊 2027 新年快乐！好运常伴"; return; }
     const days = Math.floor(d / 86400000);
-    const hrs = Math.floor(d % 86400000 / 3600000);
-    const mins = Math.floor(d % 3600000 / 60000);
-    el.textContent = "🎆 距 2027 新年还有 " + days + " 天 " + hrs + " 时 " + mins + " 分";
+    const hrs = String(Math.floor(d % 86400000 / 3600000)).padStart(2, "0");
+    const mins = String(Math.floor(d % 3600000 / 60000)).padStart(2, "0");
+    const secs = String(Math.floor(d % 60000 / 1000)).padStart(2, "0");
+    el.textContent = "🎆 距 2027 新年还有 " + days + " 天 " + hrs + ":" + mins + ":" + secs;
   }
   tickCountdown();
-  setInterval(tickCountdown, 30000);
+  setInterval(tickCountdown, 1000);
 
   /* ---- 中奖分享卡片：1080×1080 红金卡 + 离线 QR，本机生成不经服务端 ---- */
   function drawShareCard(amount, nick) {
@@ -587,7 +663,8 @@
     try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动长按图片分享"); }
     ta.remove();
   }
-  $("shareClose").addEventListener("click", () => { $("shareOverlay").hidden = true; });
+  function closeShare() { $("shareOverlay").hidden = true; }
+  $("shareClose").addEventListener("click", closeShare);
 
   /* ---- 环境烟花：轻量粒子，间歇绽放，页面隐藏时暂停 ---- */
   const fx = $("lotteryFx"), fxc = fx.getContext("2d");
@@ -628,6 +705,18 @@
   }
   if (!REDUCED) scheduleBurst();
 
+  /* 待机缓转：已解锁未抽时转盘缓慢自转营造期待（reduce/隐藏/已抽即停） */
+  let lastIdle = performance.now();
+  (function idleFrame(now) {
+    const dt = Math.min(100, now - lastIdle);
+    lastIdle = now;
+    if (!REDUCED && !spinning && !document.hidden && state && state.me && state.me.entered && !state.me.spun) {
+      rotation = (rotation + dt * 0.00008) % (Math.PI * 2);
+      draw();
+    }
+    requestAnimationFrame(idleFrame);
+  })(lastIdle);
+
   function load() {
     api("/api/lottery")
       .then(j => { state = j; render(); })
@@ -639,6 +728,8 @@
   function acceptFile(f) {
     dataUrl = null;
     $("qrPreview").hidden = true;
+    $("qrPreview").classList.remove("zoomed");
+    $("qrMeta").hidden = true;
     if (!f) return;
     if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { toast("请选择 PNG/JPG/GIF/WebP 图片"); return; }
     if (f.size > 2 * 1024 * 1024) { toast("图片不能超过 2MB，请压缩后再传"); return; }
@@ -647,9 +738,13 @@
       dataUrl = fr.result;
       $("qrPreview").src = dataUrl;
       $("qrPreview").hidden = false;
+      const meta = $("qrMeta");
+      meta.textContent = "📎 " + f.name + " · " + Math.max(1, Math.round(f.size / 1024)) + " KB（点图可放大核对）";
+      meta.hidden = false;
     };
     fr.readAsDataURL(f);
   }
+  $("qrPreview").addEventListener("click", () => $("qrPreview").classList.toggle("zoomed"));
   $("qrFile").addEventListener("change", () => acceptFile($("qrFile").files[0]));
   const upBox = $("uploadBox");
   ["dragenter", "dragover"].forEach(ev => upBox.addEventListener(ev, e => {
@@ -722,9 +817,20 @@
       });
   });
 
-  $("prizeClose").addEventListener("click", () => {
+  function closePrize() {
     $("prizeOverlay").hidden = true;
     document.querySelector(".prize-burst").textContent = "";
+    if (!$("myPrizeBox").hidden) $("shareBtn2").focus();
+  }
+  $("prizeClose").addEventListener("click", closePrize);
+  /* Esc / 点遮罩关闭弹窗（分享层优先），关闭后焦点回到可见操作 */
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    if (!$("shareOverlay").hidden) closeShare();
+    else if (!$("prizeOverlay").hidden) closePrize();
+  });
+  [["prizeOverlay", closePrize], ["shareOverlay", closeShare]].forEach(([id, fn]) => {
+    $(id).addEventListener("click", e => { if (e.target === $(id)) fn(); });
   });
 
   load();

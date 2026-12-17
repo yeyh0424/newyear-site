@@ -32,7 +32,8 @@
       <label class="field">选择 / 拖入 / 粘贴收款码截图（PNG/JPG/GIF/WebP，≤2MB）
         <input type="file" id="qrFile" accept="image/png,image/jpeg,image/gif,image/webp">
       </label>
-      <img id="qrPreview" class="lottery-preview" hidden alt="收款码预览">
+      <img id="qrPreview" class="lottery-preview" hidden alt="收款码预览（点击放大）">
+      <p id="qrMeta" class="qr-meta" hidden></p>
       <button type="button" id="uploadBtn" class="btn-main auth-submit">上传并解锁转盘 🎡</button>
     </section>
 
@@ -51,6 +52,7 @@
         <span class="prize-mine-label">🎉 我的奖金</span>
         <span class="prize-mine-amount" id="myAmount">¥--</span>
         <p class="prize-mine-note">站长会按你上传的收款码转账，请留意支付宝到账。<br>收款码已锁定，发放完成前请勿撤回。</p>
+        <div class="luck-meter luck-mine" aria-hidden="true"><div class="luck-fill" id="luckFill2"></div><span class="luck-text" id="luckText2"></span></div>
         <button type="button" id="shareBtn2" class="btn-ghost share-mine-btn">生成我的中奖卡片 📸</button>
       </div>
     </section>
@@ -88,6 +90,7 @@
     <div class="prize-burst" aria-hidden="true"></div>
     <h2 id="prizeTitle">🧧 恭喜中奖</h2>
     <p class="prize-big" id="prizeBig">¥--</p>
+    <div class="luck-meter" aria-hidden="true"><div class="luck-fill" id="luckFill"></div><span class="luck-text" id="luckText"></span></div>
     <p class="create-note">奖金已定格，站长会按你的收款码转账。<br>可在「我的奖金」随时查看。</p>
     <div class="modal-actions">
       <button type="button" id="shareBtn" class="btn-ghost">晒手气 📸</button>
@@ -108,6 +111,7 @@
   </div>
 </div>
 
+<p id="srAnnounce" class="sr-only" aria-live="polite"></p>
 <div id="toast" class="toast" hidden></div>
 <script src="/qrcode.js?v=__V__"></script>
 <script src="/lottery.js?v=__V__"></script>

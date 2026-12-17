@@ -242,6 +242,8 @@ def main():
               and "nyCountdown" in html and "prizeTitle" in html and "粘贴" in html
               and "qrcode.js" in html and "shareOverlay" in html
               and "winnerTicker" in html and "lotteryFx" in html and "soundBtn" in html)
+        check("lottery-page-round3", "luckFill" in html and "luckFill2" in html
+              and "srAnnounce" in html and "qrMeta" in html and "luck-meter" in html)
         s, b, _ = req("GET", "/lottery.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("lottery-js-ux", s == 200 and "acceptFile" in js and "paste" in js
@@ -250,6 +252,9 @@ def main():
         check("lottery-js-round2", s == 200 and "tickSound" in js and "winSound" in js
               and "drawShareCard" in js and "wtTrack" in js and "scheduleBurst" in js
               and "ny_lottery_muted" in js and "vibrate" in js and "shareCopy" in js, s)
+        check("lottery-js-round3", s == 200 and "idleFrame" in js and "windup" in js
+              and "pulseWin" in js and "luckPct" in js and "srAnnounce" in js
+              and "Escape" in js and "qrMeta" in js and "padStart" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
