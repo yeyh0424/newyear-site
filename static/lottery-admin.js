@@ -308,7 +308,7 @@
       const card = document.createElement("div");
       card.className = "la-item" + (p.amount != null ? " la-item-spun" : "")
         + (p.paidAt ? " la-item-paid" : "")
-        + (p.dupWith && p.dupWith.length ? " la-item-dup" : "");
+        + ((p.dupWith && p.dupWith.length) || (p.dupText && p.dupText.length) ? " la-item-dup" : "");
       const img = document.createElement("img");
       img.className = "la-qr";
       img.src = "/api/lottery/qr/" + p.uid;
@@ -342,6 +342,14 @@
         dup.className = "la-dup";
         dup.textContent = "⚠️ 与「" + p.dupWith.join("、") + "」的收款码相同";
         dup.title = "同一张图片被多个帐号上传，疑似同人多号，请人工核对后再转账";
+        card.appendChild(dup);
+      }
+      // 内容级重复红标：图片字节不同但 QR 解码内容相同（重截图/重压缩/改尺寸复用同码）
+      if (p.dupText && p.dupText.length) {
+        const dup = document.createElement("span");
+        dup.className = "la-dup";
+        dup.textContent = "⚠️ 与「" + p.dupText.join("、") + "」的码内容相同（图不同）";
+        dup.title = "图片不同但扫出的收款码内容一致，疑似重截图/转存复用同码，请人工核对后再转账";
         card.appendChild(dup);
       }
       if (p.amount != null) {
@@ -401,11 +409,12 @@
   }
   $("laExport").addEventListener("click", () => {
     if (!participants.length) { toast("还没有可导出的报名数据"); return; }
-    const rows = [["昵称", "中奖金额", "返款状态", "重复码", "报名时间", "抽奖时间", "返款时间"]];
+    const rows = [["昵称", "中奖金额", "返款状态", "重复码", "码内容重复", "报名时间", "抽奖时间", "返款时间"]];
     for (const p of visible()) {
       rows.push([p.nickname, p.amount != null ? p.amount : "",
         p.paidAt ? "已返款" : (p.amount != null ? "待返款" : "未抽奖"),
         (p.dupWith || []).join("、"),
+        (p.dupText || []).join("、"),
         fmtTime(p.uploadedAt), fmtTime(p.spunAt), fmtTime(p.paidAt)]);
     }
     const csv = "﻿" + rows.map(r => r.map(csvCell).join(",")).join("\r\n");

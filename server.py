@@ -362,6 +362,10 @@ def init_db():
                     conn.execute("UPDATE users SET alipay_sha=? WHERE id=?", (sha, r["id"]))
                 except OSError:
                     pass
+        # 旧库迁移：users 补收款码内容指纹列（同码不同图检测：重截图/重压缩/改尺寸后字节 SHA 不同，
+        # 但 QR 解码内容相同；内容由上传端浏览器 jsQR 解码提供，服务端归一化后哈希）
+        if "alipay_txt_sha" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN alipay_txt_sha TEXT")
         # 站长设置（预算上限/活动开关/截止时间等）
         conn.execute("CREATE TABLE IF NOT EXISTS lottery_meta (k TEXT PRIMARY KEY, v TEXT)")
         # 站长操作审计（打标/撤销/预算/开关，仅站长可见）
@@ -683,7 +687,7 @@ def lottery_state(uid):
     }
 
 
-def lottery_upload(uid, image):
+def lottery_upload(uid, image, qr_text=None):
     m = re.fullmatch(r"data:image/(?:png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)", image or "")
     if not m:
         return None, "请上传 PNG/JPG/GIF/WebP 图片（收款码截图）", 400
@@ -713,8 +717,14 @@ def lottery_upload(uid, image):
         with open(os.path.join(UPLOADS, fname), "wb") as f:
             f.write(raw)
         now = datetime.now(BJT).isoformat()
-        conn.execute("UPDATE users SET alipay_qr=?, alipay_at=?, alipay_sha=? WHERE id=?",
-                     (fname, now, hashlib.sha256(raw).hexdigest(), uid))
+        # 内容指纹：上传端 jsQR 解码出的 QR 文本（归一化去首尾空白；非法/超长视为未提供）
+        txt_sha = None
+        if isinstance(qr_text, str):
+            t = qr_text.strip()
+            if 1 <= len(t) <= 512:
+                txt_sha = hashlib.sha256(t.encode("utf-8")).hexdigest()
+        conn.execute("UPDATE users SET alipay_qr=?, alipay_at=?, alipay_sha=?, alipay_txt_sha=? WHERE id=?",
+                     (fname, now, hashlib.sha256(raw).hexdigest(), txt_sha, uid))
         conn.execute("INSERT OR IGNORE INTO lottery_entries (user_id,created_at) VALUES (?,?)", (uid, now))
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
     return {"ok": True, "entered": True, "entryCount": cnt}, None, 200
@@ -727,7 +737,7 @@ def lottery_withdraw(uid):
             return None, "已抽奖，无法撤回；奖金将按收款码发放", 403
         row = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (uid,)).fetchone()
         conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (uid,))
-        conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL WHERE id=?", (uid,))
+        conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL, alipay_txt_sha=NULL WHERE id=?", (uid,))
     if row and row["alipay_qr"]:
         try:
             os.remove(os.path.join(UPLOADS, os.path.basename(row["alipay_qr"])))
@@ -757,7 +767,7 @@ def lottery_admin_list(uid):
         if not _is_site_admin(conn, uid):
             return None, "仅站长可查看报名名单", 403
         rows = conn.execute(
-            "SELECT e.user_id,u.nickname,u.alipay_at,u.alipay_sha,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
+            "SELECT e.user_id,u.nickname,u.alipay_at,u.alipay_sha,u.alipay_txt_sha,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
             " JOIN users u ON u.id=e.user_id"
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
@@ -771,6 +781,11 @@ def lottery_admin_list(uid):
     for r in rows:
         if r["alipay_sha"]:
             by_sha.setdefault(r["alipay_sha"], []).append(r["nickname"])
+    # 内容级重复：QR 解码内容同 SHA256 但图片字节不同（重截图/重压缩/改尺寸跨帐号复用同码）
+    by_txt = {}
+    for r in rows:
+        if r["alipay_txt_sha"]:
+            by_txt.setdefault(r["alipay_txt_sha"], []).append(r["nickname"])
     ev = round(sum(a * p for a, p in LOTTERY_PRIZES), 2)
     actual = sum(r["amount"] or 0 for r in rows)
     return {
@@ -779,7 +794,10 @@ def lottery_admin_list(uid):
              "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"],
              "paidAt": r["paid_at"],
              "dupWith": [n for n in by_sha.get(r["alipay_sha"], []) if n != r["nickname"]]
-                        if r["alipay_sha"] else []}
+                        if r["alipay_sha"] else [],
+             "dupText": [n for n in by_txt.get(r["alipay_txt_sha"], [])
+                         if n != r["nickname"] and n not in by_sha.get(r["alipay_sha"], [])]
+                        if r["alipay_txt_sha"] else []}
             for r in rows
         ],
         "budget": {
@@ -1114,7 +1132,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(429, {"error": "上传太频繁啦，稍等几秒再试"})
                 return
             _last_upload[ip] = now
-            data, err, code = lottery_upload(uid, str(payload.get("image") or ""))
+            data, err, code = lottery_upload(uid, str(payload.get("image") or ""), payload.get("qrText"))
             self._json(code, data if err is None else {"error": err})
             return
         try:

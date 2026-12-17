@@ -61,9 +61,9 @@ def register(nick, ip):
     return s, b, (h.get("Set-Cookie") or "").split(";")[0]
 
 
-def upload(cookie, img_bytes, mime="png", ip="10.9.0.1"):
+def upload(cookie, img_bytes, mime="png", ip="10.9.0.1", qr_text=None):
     data_url = "data:image/%s;base64,%s" % (mime, base64.b64encode(img_bytes).decode())
-    return req("POST", "/api/lottery/upload", {"image": data_url}, cookie=cookie,
+    return req("POST", "/api/lottery/upload", {"image": data_url, "qrText": qr_text}, cookie=cookie,
                headers={"CF-Connecting-IP": ip})
 
 
@@ -287,6 +287,13 @@ def main():
         check("lottery-js-round7", s == 200 and "spinNotStarted" in js and "spinOver" in js
               and "抽奖尚未开始" in js and "抽奖已截止" in js and "spinStartAt" in js
               and "spinDeadline" in js, s)
+        # 风控⑪：内容级重复检测前端标记（jsQR 解码 + qrText 随上传提交）
+        check("lottery-page-contentdup", "jsqr.js" in html)
+        check("lottery-js-contentdup", s == 200 and "decodeQrText" in js and "qrText" in js
+              and "jsQR" in js and "willReadFrequently" in js, s)
+        s, b, _ = req("GET", "/jsqr.js")
+        jq = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
+        check("jsqr-served", s == 200 and "jsQR" in jq and len(jq) > 100000, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
@@ -324,6 +331,8 @@ def main():
               and "fillTimeSelects" in js and "getTime" in js and "setTime" in js
               and "h < 24" in js and "m < 60" in js
               and "freshEntry" in js and "30000" in js, s)
+        check("admin-js-contentdup", s == 200 and "dupText" in js and "码内容相同" in js
+              and "码内容重复" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
         def paid(cookie, target, flag=True):
@@ -499,6 +508,72 @@ def main():
         s, b, _ = req("GET", "/api/lottery")
         check("reset-state-zero", s == 200 and b["entryCount"] == 0
               and b["spinCount"] == 0 and b["results"] == [], b)
+
+        # 风控⑪：内容级重复检测（跨帐号同码不同图：重截图/重压缩后字节 SHA 不同，QR 解码内容相同）
+        QR_TXT = "https://qr.alipay.com/tsx-content-dup-demo"
+        sH, bH, ckH = register("转盘庚%d" % stamp, "10.9.6.1")
+        sI, bI, ckI = register("转盘辛%d" % stamp, "10.9.6.2")
+        sJ, bJ, ckJ = register("转盘壬%d" % stamp, "10.9.6.3")
+        sK, bK, ckK = register("转盘癸%d" % stamp, "10.9.6.4")
+        check("contentdup-register", sH == sI == sJ == sK == 200 and all([ckH, ckI, ckJ, ckK]),
+              (sH, sI, sJ, sK))
+        uidH, uidI = uid_of(bH["nickname"]), uid_of(bI["nickname"])
+        uidJ, uidK = uid_of(bJ["nickname"]), uid_of(bK["nickname"])
+
+        def txt_sha_of(uid):
+            conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+            try:
+                return conn.execute("SELECT alipay_txt_sha FROM users WHERE id=?", (uid,)).fetchone()[0]
+            finally:
+                conn.close()
+
+        # 非法 qrText（非字符串/超长/纯空白）一律视为未提供，不影响上传
+        s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.11", qr_text=123)
+        check("contentdup-nonstr-ok", s == 200, (s, b))
+        s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.12", qr_text="x" * 513)
+        check("contentdup-overlong-ok", s == 200, (s, b))
+        s, b, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.13", qr_text="   ")
+        check("contentdup-bad-ignored", s == 200 and txt_sha_of(uidJ) is None, (s, txt_sha_of(uidJ)))
+        # H/I 同内容不同字节（I 带首尾空白 → 归一化后同 SHA）；K 与 H 字节也相同；J 内容不同
+        s, b, _ = upload(ckH, PNG + b"\x01", ip="10.9.6.14", qr_text=QR_TXT)
+        s2, b2, _ = upload(ckI, PNG + b"\x02\x03", ip="10.9.6.15", qr_text="  " + QR_TXT + "\n")
+        s3, b3, _ = upload(ckK, PNG + b"\x01", ip="10.9.6.16", qr_text=QR_TXT)
+        s4, b4, _ = upload(ckJ, PNG + b"\x04", ip="10.9.6.17", qr_text="https://qr.alipay.com/other")
+        check("contentdup-upload", s == s2 == s3 == s4 == 200 and b4["entryCount"] == 4,
+              (s, s2, s3, s4, b4))
+        s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        parts = {p["uid"]: p for p in b.get("participants", [])}
+        nH, nI, nJ, nK = bH["nickname"], bI["nickname"], bJ["nickname"], bK["nickname"]
+        # dupWith=字节级；dupText=内容级且排除已按字节标红者（H/K 互标字节重复，I 只标内容重复）
+        check("contentdup-detect",
+              set(parts[uidH]["dupText"]) == {nI} and set(parts[uidH]["dupWith"]) == {nK}
+              and set(parts[uidI]["dupText"]) == {nH, nK} and parts[uidI]["dupWith"] == []
+              and set(parts[uidK]["dupText"]) == {nI} and set(parts[uidK]["dupWith"]) == {nH}
+              and parts[uidJ]["dupText"] == [] and parts[uidJ]["dupWith"] == [], parts)
+        check("contentdup-normalize", txt_sha_of(uidH) == txt_sha_of(uidI)
+              and txt_sha_of(uidH) != txt_sha_of(uidJ)
+              and len(txt_sha_of(uidH) or "") == 64, (txt_sha_of(uidH), txt_sha_of(uidI)))
+        s, b, _ = req("GET", "/api/lottery")
+        check("contentdup-not-public", "dupText" not in json.dumps(b)
+              and "txt_sha" not in json.dumps(b) and "qrText" not in json.dumps(b), b)
+        # 撤回同步清内容指纹
+        s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckJ)
+        conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+        try:
+            row = conn.execute("SELECT alipay_sha, alipay_txt_sha FROM users WHERE id=?",
+                               (uidJ,)).fetchone()
+        finally:
+            conn.close()
+        check("contentdup-withdraw-clear", s == 200 and row[0] is None and row[1] is None, (s, row))
+        # 清场脚本同步清内容指纹列
+        r = subprocess.run([sys.executable, "-X", "utf8", "reset_lottery.py", "--yes"],
+                           cwd=tmp, env=env, capture_output=True, timeout=60)
+        conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
+        try:
+            left = conn.execute("SELECT COUNT(*) FROM users WHERE alipay_txt_sha IS NOT NULL").fetchone()[0]
+        finally:
+            conn.close()
+        check("reset-txt-sha", r.returncode == 0 and left == 0, (r.returncode, left))
 
         # 概率分布（直接调纯函数 2 万次，±2% 容差）
         sys.path.insert(0, tmp)

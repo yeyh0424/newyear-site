@@ -108,10 +108,12 @@ def main():
             if "lottery_meta" in have:
                 conn.execute("DELETE FROM lottery_meta")  # 预算上限/暂停/截止一并归零
             ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+            sets = ["alipay_qr=NULL", "alipay_at=NULL"]
             if "alipay_sha" in ucols:
-                conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL")
-            else:
-                conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL")
+                sets.append("alipay_sha=NULL")
+            if "alipay_txt_sha" in ucols:
+                sets.append("alipay_txt_sha=NULL")  # 内容指纹一并归零
+            conn.execute("UPDATE users SET " + ", ".join(sets))
 
         left = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"] \
             if "lottery_entries" in have else 0

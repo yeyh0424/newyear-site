@@ -898,8 +898,30 @@
 
   /* 选图 / 拖入 / 粘贴即预览；上传走 base64 JSON（与站点其余 API 同形） */
   let dataUrl = null;
+  let qrText = null;  // jsQR 解码出的收款码内容（同码不同图跨帐号检测用；解码失败=null 不影响上传）
+  function decodeQrText(url) {
+    qrText = null;
+    if (typeof jsQR !== "function") return;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cap = 1600;  // 超大图缩采样，兼顾解码率与性能
+        const sc = Math.min(1, cap / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * sc));
+        const h = Math.max(1, Math.round(img.height * sc));
+        const cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        const cx = cv.getContext("2d", { willReadFrequently: true });
+        cx.drawImage(img, 0, 0, w, h);
+        const r = jsQR(cx.getImageData(0, 0, w, h).data, w, h);
+        if (r && r.data) qrText = r.data;
+      } catch (e) { /* 解码失败静默：字节指纹仍兜底 */ }
+    };
+    img.src = url;
+  }
   function acceptFile(f) {
     dataUrl = null;
+    qrText = null;
     $("qrPreview").hidden = true;
     $("qrPreview").classList.remove("zoomed");
     $("qrMeta").hidden = true;
@@ -909,6 +931,7 @@
     const fr = new FileReader();
     fr.onload = () => {
       dataUrl = fr.result;
+      decodeQrText(dataUrl);
       $("qrPreview").src = dataUrl;
       $("qrPreview").hidden = false;
       const meta = $("qrMeta");
@@ -951,7 +974,7 @@
     api("/api/lottery/upload", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: dataUrl }),
+      body: JSON.stringify({ image: dataUrl, qrText: qrText }),
     })
       .then(() => { toast("报名成功！转盘已解锁 🎡", 3200); load(); })
       .catch(err => toast(err.message, 3600))
