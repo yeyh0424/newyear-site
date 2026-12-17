@@ -117,7 +117,7 @@ def main():
         check("anon-state", s == 200 and b["me"] is None and b["entryCount"] == 0
               and b["spinCount"] == 0 and b["results"] == [], (s, b))
         probs = {p["amount"]: p["prob"] for p in b["prizes"]}
-        check("prize-table", probs == {100: 0.01, 50: 0.14, 20: 0.20, 10: 0.20, 5: 0.45}, probs)
+        check("prize-table", probs == {100: 0.01, 50: 0.06, 20: 0.23, 10: 0.25, 5: 0.45}, probs)
 
         # 注册 5 帐号（首个 = 站长；CF-Connecting-IP 区分注册冷却）
         stamp = int(time.time()) % 100000
@@ -344,7 +344,7 @@ def main():
         for _ in range(n):
             a = srv.pick_prize()
             freq[a] = freq.get(a, 0) + 1
-        expect = {100: 0.01, 50: 0.14, 20: 0.20, 10: 0.20, 5: 0.45}
+        expect = {100: 0.01, 50: 0.06, 20: 0.23, 10: 0.25, 5: 0.45}
         ok = set(freq) == AMOUNTS and all(abs(freq[a] / n - p) < 0.02 for a, p in expect.items())
         check("distribution-20k", ok, {a: round(freq.get(a, 0) / n, 4) for a in expect})
     finally:

@@ -71,7 +71,7 @@
 
   /* ---- 转盘布局：100 格与概率一一对应（100×1 / 50×14 / 20×20 / 10×20 / 5×45），
      连续色带宽度＝概率；👑 金色细缝为 ¥100（1%） ---- */
-  const BAND_SPEC = [[100, 1], [50, 14], [20, 20], [10, 20], [5, 45]];
+  const BAND_SPEC = [[100, 1], [50, 6], [20, 23], [10, 25], [5, 45]];
   const SLOTS = [];
   for (const [amt, n] of BAND_SPEC) for (let i = 0; i < n; i++) SLOTS.push(amt);
   const N = SLOTS.length;

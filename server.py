@@ -60,7 +60,7 @@ UPLOAD_MAX = 2 * 1024 * 1024        # 解码后图片上限 2MB
 UPLOAD_BODY_MAX = 3 * 1024 * 1024   # base64 JSON 请求体上限 3MB
 UPLOAD_COOLDOWN = 10.0
 _last_upload = {}                   # ip -> monotonic
-LOTTERY_PRIZES = ((100, 0.01), (50, 0.14), (20, 0.20), (10, 0.20), (5, 0.45))  # 金额→概率，和为 1
+LOTTERY_PRIZES = ((100, 0.01), (50, 0.06), (20, 0.23), (10, 0.25), (5, 0.45))  # 金额→概率，和为 1
 
 # 控制字符与双向覆盖字符（防昵称/留言视觉欺骗）；留言保留换行
 _BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
