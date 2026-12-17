@@ -21,8 +21,11 @@
       });
   }
 
-  /* ---- 转盘布局：20 格与概率一一对应（100×1 / 50×2 / 20×5 / 10×6 / 5×6） ---- */
-  const SLOTS = [100, 10, 5, 20, 10, 5, 50, 10, 5, 20, 10, 5, 20, 10, 5, 50, 20, 10, 5, 20];
+  /* ---- 转盘布局：100 格与概率一一对应（100×1 / 50×14 / 20×20 / 10×20 / 5×45），
+     连续色带宽度＝概率；👑 金色细缝为 ¥100（1%） ---- */
+  const BAND_SPEC = [[100, 1], [50, 14], [20, 20], [10, 20], [5, 45]];
+  const SLOTS = [];
+  for (const [amt, n] of BAND_SPEC) for (let i = 0; i < n; i++) SLOTS.push(amt);
   const N = SLOTS.length;
   const SEG = Math.PI * 2 / N;
   const canvas = $("wheelCanvas");
@@ -47,31 +50,55 @@
   (function paintFace() {
     const f = face.getContext("2d");
     f.translate(C, C);
-    for (let i = 0; i < N; i++) {
-      const a0 = -Math.PI / 2 + i * SEG;   // 0 号格从正上方开始
-      const st = FACE[SLOTS[i]];
+    // 按奖金画连续色带（带宽＝概率），0 号格从正上方开始
+    let start = 0;
+    for (const [amt, n] of BAND_SPEC) {
+      const a0 = -Math.PI / 2 + start * SEG;
+      const st = FACE[amt];
       f.beginPath();
       f.moveTo(0, 0);
-      f.arc(0, 0, R_FACE, a0, a0 + SEG);
+      f.arc(0, 0, R_FACE, a0, a0 + n * SEG);
       f.closePath();
       f.fillStyle = st.bg;
       f.fill();
-      f.strokeStyle = "rgba(126,24,29,.55)";
-      f.lineWidth = 2;
-      f.stroke();
-      // 金额文字沿半径方向
-      f.save();
-      f.rotate(a0 + SEG / 2);
-      f.textAlign = "center";
-      f.textBaseline = "middle";
-      f.fillStyle = st.fg;
-      f.font = "bold 44px 'Microsoft JhengHei',sans-serif";
-      f.fillText("¥" + SLOTS[i], R_FACE * 0.66, 0);
-      if (st.tag) {
-        f.font = "30px 'Segoe UI Emoji',sans-serif";
-        f.fillText(st.tag, R_FACE * 0.9, 0);
+      // 金额文字沿半径方向：大带每 5 格重复一枚，细缝单枚自动缩小
+      const step = n >= 10 ? 5 : n;
+      const labelR = R_FACE * 0.66;
+      const font = Math.max(12, Math.min(44, step * SEG * labelR * 0.72));
+      for (let j = Math.floor(step / 2); j < n; j += step) {
+        f.save();
+        f.rotate(a0 + (j + 0.5) * SEG);
+        f.textAlign = "center";
+        f.textBaseline = "middle";
+        f.fillStyle = st.fg;
+        f.font = "bold " + Math.round(font) + "px 'Microsoft JhengHei',sans-serif";
+        f.fillText("¥" + amt, labelR, 0);
+        f.restore();
       }
-      f.restore();
+      if (st.tag) {
+        f.save();
+        f.rotate(a0 + n * SEG / 2);
+        f.textAlign = "center";
+        f.textBaseline = "middle";
+        f.font = "14px 'Segoe UI Emoji',sans-serif";
+        f.fillText(st.tag, R_FACE * 0.9, 0);
+        f.restore();
+      }
+      start += n;
+    }
+    // 格分隔线：带内细线、带界金粗线（100 格刻度）
+    const bounds = new Set();
+    let acc = 0;
+    for (const [, n] of BAND_SPEC) { bounds.add(acc); acc += n; }
+    for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + i * SEG;
+      const major = bounds.has(i);
+      f.beginPath();
+      f.moveTo(Math.cos(a) * 74, Math.sin(a) * 74);
+      f.lineTo(Math.cos(a) * R_FACE, Math.sin(a) * R_FACE);
+      f.strokeStyle = major ? "rgba(247,201,72,.95)" : "rgba(126,24,29,.28)";
+      f.lineWidth = major ? 3 : 1;
+      f.stroke();
     }
     // 中心底盘
     f.beginPath();
@@ -101,9 +128,10 @@
     ctx.rotate(rotation);
     ctx.drawImage(face, -C, -C);
     ctx.restore();
-    // 圈上 20 颗灯泡（不随盘转，交替闪烁）
-    for (let i = 0; i < N; i++) {
-      const a = -Math.PI / 2 + (i + 0.5) * SEG;
+    // 圈上 20 颗灯泡（不随盘转，交替闪烁；与格数解耦）
+    const BULBS = 20;
+    for (let i = 0; i < BULBS; i++) {
+      const a = -Math.PI / 2 + (i + 0.5) * (Math.PI * 2 / BULBS);
       const x = Math.cos(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
       const y = Math.sin(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
       const lit = (i + bulbPhase) % 2 === 0;
@@ -183,7 +211,7 @@
     for (const p of state.prizes) {
       const tr = document.createElement("tr");
       const slots = SLOTS.filter(s => s === p.amount).length;
-      for (const txt of ["¥" + p.amount, Math.round(p.prob * 100) + "%", slots + " / 20 格"]) {
+      for (const txt of ["¥" + p.amount, Math.round(p.prob * 100) + "%", slots + " / " + N + " 格"]) {
         const td = document.createElement("td");
         td.textContent = txt;
         tr.appendChild(td);
