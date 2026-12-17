@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const statusEl = $("lotteryStatus");
   const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const TOUCH = window.matchMedia && window.matchMedia("(hover: none)").matches;
 
   function toast(msg, ms) {
     const t = $("toast");
@@ -83,6 +84,8 @@
   let spinning = false;
   let bulbPhase = 0;
   let winSlot = null, winGlow = 0;   // 落针后中奖格高光
+  let spinSpeed = 0, spinBlur = 0;   // 帧间角速度 → 运动残影强度
+  let hoverBand = null;              // 概率表联动的色带高亮 {start,n}
 
   const FACE = {
     100: { bg: "#f7c948", fg: "#8f1d22", tag: "👑" },
@@ -182,6 +185,14 @@
     ctx.clearRect(0, 0, SIZE, SIZE);
     ctx.save();
     ctx.translate(C, C);
+    // 高速旋转时的外圈速度光晕（随减速消散）
+    if (spinBlur > 0.05) {
+      ctx.beginPath();
+      ctx.arc(0, 0, R_RIM + 6, 0, Math.PI * 2);
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = "rgba(247,201,72," + (spinBlur * 0.35).toFixed(3) + ")";
+      ctx.stroke();
+    }
     // 金色外圈
     ctx.beginPath();
     ctx.arc(0, 0, R_RIM, 0, Math.PI * 2);
@@ -194,7 +205,30 @@
     // 面盘（随 rotation 旋转）
     ctx.save();
     ctx.rotate(rotation);
+    // 运动残影：两帧拖尾面盘（速度越快越明显，reduce 跳过）
+    if (spinBlur > 0.05 && !REDUCED) {
+      for (const [back, alpha] of [[14, 0.28], [28, 0.14]]) {
+        ctx.save();
+        ctx.rotate(-spinSpeed * back);
+        ctx.globalAlpha = alpha * spinBlur;
+        ctx.drawImage(face, -C, -C);
+        ctx.restore();
+      }
+    }
     ctx.drawImage(face, -C, -C);
+    // 概率表联动：悬停/聚焦奖项行时高亮对应色带
+    if (hoverBand) {
+      const a0 = -Math.PI / 2 + hoverBand.start * SEG;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, R_FACE, a0, a0 + hoverBand.n * SEG);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(255,255,255,.25)";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(247,201,72,.95)";
+      ctx.stroke();
+    }
     // 中奖格高光（落针后脉冲，±1 格宽保证 👑 细缝也醒目）
     if (winSlot !== null && winGlow > 0) {
       const a0 = -Math.PI / 2 + (winSlot - 1) * SEG;
@@ -295,9 +329,15 @@
     function launch() {
       const from = rotation;
       const t0 = performance.now();
+      let prevRot = from, prevNow = t0;
       (function frame(now) {
         const t = Math.min(1, (now - t0) / DUR);
         rotation = from + (target - from) * easeOutCubic(t);
+        // 帧间角速度 → 残影强度（ease-out 减速自然消散）
+        const dtms = Math.max(1, now - prevNow);
+        spinSpeed = Math.max(0, (rotation - prevRot) / dtms);
+        spinBlur = Math.min(1, spinSpeed / 0.02);
+        prevRot = rotation; prevNow = now;
         bulbPhase = Math.floor(now / 120) % 2;
         // 指针拨弹：每掠过一格边界，指针被拨起后回落 + 一声轻响
         const idx = Math.floor(((((-rotation) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / SEG);
@@ -309,6 +349,8 @@
           requestAnimationFrame(frame);
         } else {
           spinning = false;
+          spinSpeed = 0;
+          spinBlur = 0;
           rotation = target % (Math.PI * 2);
           pointerEl.style.rotate = "0deg";
           pulseWin(slot);
@@ -397,6 +439,16 @@
     })(t0);
   }
 
+  /* 金额 → 色带区间（概率表联动高亮用） */
+  function bandOf(amount) {
+    let start = 0;
+    for (const [amt, n] of BAND_SPEC) {
+      if (amt === amount) return { start, n };
+      start += n;
+    }
+    return null;
+  }
+
   let state = null;
 
   function render() {
@@ -450,18 +502,40 @@
         tr.appendChild(td);
       }
       if (p.amount === 100) tr.className = "prize-top";
+      // 概率表↔转盘联动：悬停/聚焦/点按行 → 对应色带高亮
+      tr.classList.add("prize-row");
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", "在转盘上高亮 ¥" + p.amount + " 色带");
+      const band = bandOf(p.amount);
+      const on = () => { hoverBand = band; tr.classList.add("prize-row-active"); draw(); };
+      const off = () => { hoverBand = null; tr.classList.remove("prize-row-active"); draw(); };
+      const toggle = () => { hoverBand === band ? off() : on(); };
+      if (TOUCH) {
+        tr.addEventListener("click", toggle);
+      } else {
+        tr.addEventListener("mouseenter", on);
+        tr.addEventListener("mouseleave", off);
+      }
+      tr.addEventListener("focus", on);
+      tr.addEventListener("blur", off);
+      tr.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      });
       tb.appendChild(tr);
     }
     // 最新中奖
     $("resultsBox").hidden = !state.results.length;
     const ul = $("resultList");
     ul.textContent = "";
+    const maxAmt = state.results.length ? Math.max.apply(null, state.results.map(r => r.amount)) : 0;
     for (const r of state.results.slice(0, 20)) {
       const li = document.createElement("li");
       const left = document.createElement("span");
       left.className = "lr-left";
       const nick = document.createElement("span");
-      nick.textContent = r.nickname;
+      const isStar = state.results.length >= 2 && r.amount === maxAmt;
+      nick.textContent = (isStar ? "👑 " : "") + r.nickname;
+      if (isStar) { nick.className = "lr-star"; nick.title = "手气王：当前榜首金额"; }
       const when = document.createElement("small");
       when.textContent = relTime(r.at);
       left.appendChild(nick);
@@ -543,7 +617,7 @@
   setInterval(tickCountdown, 1000);
 
   /* ---- 中奖分享卡片：1080×1080 红金卡 + 离线 QR，本机生成不经服务端 ---- */
-  function drawShareCard(amount, nick) {
+  function drawShareCard(amount, nick, pct) {
     const cv = document.createElement("canvas");
     cv.width = cv.height = 1080;
     const x = cv.getContext("2d");
@@ -601,12 +675,17 @@
     x.fillText("¥" + amount, 540, 620);
     x.fillStyle = "#ffe9b8";
     x.font = "bold 44px 'Microsoft JhengHei',sans-serif";
-    x.fillText(amount >= 100 ? "👑 天选之人" : amount >= 50 ? "🎉 手气爆棚" : "🧧 好运入账", 540, 700);
+    x.fillText(amount >= 100 ? "👑 天选之人" : amount >= 50 ? "🎉 手气爆棚" : "🧧 好运入账", 540, 686);
+    if (pct != null) {
+      x.fillStyle = "#f3d9a0";
+      x.font = "32px 'Microsoft JhengHei',sans-serif";
+      x.fillText("🍀 手气超过 " + pct + "% 的抽奖（按公示概率）", 540, 744);
+    }
     x.fillStyle = "#f3d9a0";
-    x.font = "34px 'Microsoft JhengHei',sans-serif";
-    x.fillText("—— " + (nick || "神秘好友") + " 的手气 ——", 540, 768);
+    x.font = "30px 'Microsoft JhengHei',sans-serif";
+    x.fillText("—— " + (nick || "神秘好友") + " 的手气 ——", 540, 792);
     x.strokeStyle = "rgba(217,169,60,.6)"; x.lineWidth = 2;
-    x.beginPath(); x.moveTo(120, 812); x.lineTo(960, 812); x.stroke();
+    x.beginPath(); x.moveTo(120, 820); x.lineTo(960, 820); x.stroke();
     // 离线 QR（指向转盘页）
     const qr = qrcode(0, "M");
     qr.addData(location.origin + "/lottery");
@@ -632,7 +711,7 @@
   let shareUrl = null;
   function openShare() {
     if (!state || !state.me || !state.me.spun) return;
-    shareUrl = drawShareCard(state.me.amount, state.me.nickname);
+    shareUrl = drawShareCard(state.me.amount, state.me.nickname, luckPct(state.me.amount));
     $("shareImg").src = shareUrl;
     $("shareOverlay").hidden = false;
   }
@@ -797,6 +876,7 @@
     if (!confirm("每人只能抽一次，转完即定格。开始抽奖？")) return;
     $("spinBtn").disabled = true;
     $("spinBtn").textContent = "转动中…";
+    $("spinBtn").setAttribute("aria-busy", "true");
     // 先向服务端要结果（防篡改），再播转盘动画落到对应格
     api("/api/lottery/spin", {
       method: "POST",
@@ -805,6 +885,7 @@
     })
       .then(j => {
         spinTo(j.amount, () => {
+          $("spinBtn").setAttribute("aria-busy", "false");
           showPrize(j.amount);
           load();
         });
@@ -813,6 +894,7 @@
         toast(err.message, 3600);
         $("spinBtn").disabled = false;
         $("spinBtn").textContent = "抽奖";
+        $("spinBtn").setAttribute("aria-busy", "false");
         load();
       });
   });

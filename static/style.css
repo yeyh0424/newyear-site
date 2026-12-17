@@ -631,6 +631,12 @@ body.loading #ownerName2, body.loading #treeId {
 }
 .prize-table th { color: #7a2a1a; font-size: 13px; }
 .prize-table tr.prize-top td { color: #b3242a; font-weight: 700; background: rgba(247, 201, 72, .18); }
+/* 五轮②：概率表行可联动高亮转盘色带 */
+.prize-row { cursor: pointer; }
+.prize-row.prize-row-active td { background: rgba(247, 201, 72, .32); }
+.prize-row:focus-visible { outline: 2px solid #d9a93c; outline-offset: -2px; }
+/* 五轮③：中奖榜手气王 */
+.lr-star { font-weight: 700; color: #8f1d22; }
 .prize-chip {
   display: inline-block; width: 12px; height: 12px; border-radius: 3px;
   margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(126, 24, 29, .4);

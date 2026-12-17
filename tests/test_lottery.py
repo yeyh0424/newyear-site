@@ -244,6 +244,9 @@ def main():
               and "winnerTicker" in html and "lotteryFx" in html and "soundBtn" in html)
         check("lottery-page-round3", "luckFill" in html and "luckFill2" in html
               and "srAnnounce" in html and "qrMeta" in html and "luck-meter" in html)
+        check("lottery-page-round4", "og:title" in html and "og:url" in html
+              and 'content="https://newyear.zzurvanaes.info/lottery"' in html
+              and "og:site_name" in html and 'name="description"' in html)
         s, b, _ = req("GET", "/lottery.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("lottery-js-ux", s == 200 and "acceptFile" in js and "paste" in js
@@ -255,6 +258,9 @@ def main():
         check("lottery-js-round3", s == 200 and "idleFrame" in js and "windup" in js
               and "pulseWin" in js and "luckPct" in js and "srAnnounce" in js
               and "Escape" in js and "qrMeta" in js and "padStart" in js, s)
+        check("lottery-js-round4", s == 200 and "spinBlur" in js and "hoverBand" in js
+              and "bandOf" in js and "lr-star" in js and "aria-busy" in js
+              and "手气超过" in js and "prize-row-active" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
