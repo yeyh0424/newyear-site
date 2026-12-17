@@ -21,6 +21,53 @@
       });
   }
 
+  /* ---- 音效：WebAudio 合成（零外部资源），可静音，偏好持久化 ---- */
+  let audioCtx = null;
+  let muted = false;
+  try { muted = localStorage.getItem("ny_lottery_muted") === "1"; } catch (e) {}
+  function ac() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+  function blip(freq, dur, type, gain, when) {
+    if (muted) return;
+    const c = ac();
+    if (!c) return;
+    const t = c.currentTime + (when || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type || "square";
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(gain || 0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(c.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+  function tickSound() { blip(1500 + Math.random() * 300, 0.03, "square", 0.045); }
+  function winSound(amount) {
+    const seq = amount >= 100 ? [523, 659, 784, 1047, 1319, 1568]
+      : amount >= 50 ? [523, 659, 784, 1047] : [523, 659, 784];
+    seq.forEach((f, i) => blip(f, 0.22, "triangle", 0.12, i * 0.11));
+    if (amount >= 100) seq.forEach((f, i) => blip(f * 2, 0.3, "sine", 0.05, 0.66 + i * 0.09));
+  }
+  const soundBtn = $("soundBtn");
+  function paintSoundBtn() {
+    soundBtn.textContent = muted ? "🔇 音效关" : "🔊 音效开";
+    soundBtn.setAttribute("aria-pressed", muted ? "false" : "true");
+  }
+  paintSoundBtn();
+  soundBtn.addEventListener("click", () => {
+    muted = !muted;
+    try { localStorage.setItem("ny_lottery_muted", muted ? "1" : "0"); } catch (e) {}
+    paintSoundBtn();
+    if (!muted) blip(784, 0.12, "triangle", 0.1);
+    toast(muted ? "音效已关闭" : "音效已开启 🔊");
+  });
+
   /* ---- 转盘布局：100 格与概率一一对应（100×1 / 50×14 / 20×20 / 10×20 / 5×45），
      连续色带宽度＝概率；👑 金色细缝为 ¥100（1%） ---- */
   const BAND_SPEC = [[100, 1], [50, 14], [20, 20], [10, 20], [5, 45]];
@@ -210,16 +257,24 @@
     const DUR = 4600;
     const t0 = performance.now();
     spinning = true;
+    const pointerEl = document.querySelector(".wheel-pointer");
+    let lastIdx = -1, tickT = -1e9;
     (function frame(now) {
       const t = Math.min(1, (now - t0) / DUR);
       rotation = start + (target - start) * easeOutCubic(t);
       bulbPhase = Math.floor(now / 120) % 2;
+      // 指针拨弹：每掠过一格边界，指针被拨起后回落 + 一声轻响
+      const idx = Math.floor(((((-rotation) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / SEG);
+      if (idx !== lastIdx) { lastIdx = idx; tickT = now; tickSound(); }
+      const flick = Math.max(0, 1 - (now - tickT) / 130);
+      pointerEl.style.rotate = (-16 * flick) + "deg";
       draw();
       if (t < 1) {
         requestAnimationFrame(frame);
       } else {
         spinning = false;
         rotation = target % (Math.PI * 2);
+        pointerEl.style.rotate = "0deg";
         draw();
         done();
       }
@@ -257,6 +312,8 @@
     }
     $("prizeOverlay").hidden = false;
     countUp($("prizeBig"), amount);
+    winSound(amount);
+    if (navigator.vibrate) navigator.vibrate(amount >= 100 ? [60, 40, 60, 40, 120] : [50, 30, 50]);
   }
 
   function countUp(el, amount) {
@@ -274,6 +331,26 @@
   function render() {
     const me = state.me;
     statusEl.textContent = "已有 " + state.entryCount + " 人报名 · " + state.spinCount + " 人已抽中奖金";
+    // 中奖跑马灯（内容双份无缝循环，悬停暂停，reduce 静帧）
+    const ticker = $("winnerTicker"), track = $("wtTrack");
+    if (state.results.length) {
+      track.textContent = "";
+      const items = state.results.slice(0, 20).map(r => "🎉 " + r.nickname + " 抽中 ¥" + r.amount);
+      for (let copy = 0; copy < 2; copy++) {
+        for (const t of items) {
+          const sp = document.createElement("span");
+          sp.textContent = t;
+          track.appendChild(sp);
+        }
+      }
+      ticker.hidden = false;
+      requestAnimationFrame(() => {
+        const w = track.scrollWidth / 2;
+        track.style.setProperty("--wt-dur", Math.max(12, w / 55) + "s");
+      });
+    } else {
+      ticker.hidden = true;
+    }
     $("loginHint").hidden = !!me;
     $("uploadBox").hidden = !me || me.entered;
     $("wheelBox").hidden = !me || !me.entered || me.spun;
@@ -389,6 +466,168 @@
   tickCountdown();
   setInterval(tickCountdown, 30000);
 
+  /* ---- 中奖分享卡片：1080×1080 红金卡 + 离线 QR，本机生成不经服务端 ---- */
+  function drawShareCard(amount, nick) {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 1080;
+    const x = cv.getContext("2d");
+    const bg = x.createLinearGradient(0, 0, 0, 1080);
+    bg.addColorStop(0, "#5c161d");
+    bg.addColorStop(1, "#1c0508");
+    x.fillStyle = bg;
+    x.fillRect(0, 0, 1080, 1080);
+    // 洒金点（固定种子，卡片可复现）
+    let seed = amount * 7919 + 13;
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    x.fillStyle = "rgba(247,201,72,.35)";
+    for (let i = 0; i < 70; i++) {
+      x.beginPath();
+      x.arc(rnd() * 1080, rnd() * 1080, 0.8 + rnd() * 2, 0, Math.PI * 2);
+      x.fill();
+    }
+    // 静态烟花两朵
+    for (const [fx0, fy0, fr] of [[190, 180, 90], [890, 150, 70]]) {
+      x.strokeStyle = "rgba(255,214,140,.5)";
+      x.lineWidth = 2;
+      for (let i = 0; i < 18; i++) {
+        const a = i / 18 * Math.PI * 2;
+        x.beginPath();
+        x.moveTo(fx0 + Math.cos(a) * fr * 0.35, fy0 + Math.sin(a) * fr * 0.35);
+        x.lineTo(fx0 + Math.cos(a) * fr, fy0 + Math.sin(a) * fr);
+        x.stroke();
+      }
+    }
+    // 金双线框 + 四角饰件
+    x.strokeStyle = "#d9a93c"; x.lineWidth = 4; x.strokeRect(28, 28, 1024, 1024);
+    x.strokeStyle = "rgba(247,201,72,.5)"; x.lineWidth = 1.5; x.strokeRect(44, 44, 992, 992);
+    x.strokeStyle = "#f7c948"; x.lineWidth = 4; x.lineCap = "round";
+    for (const [cx0, cy0, mx, my] of [[60, 60, 1, 1], [1020, 60, -1, 1], [60, 1020, 1, -1], [1020, 1020, -1, -1]]) {
+      x.beginPath();
+      x.moveTo(cx0 + 30 * mx, cy0); x.lineTo(cx0, cy0); x.lineTo(cx0, cy0 + 30 * my);
+      x.stroke();
+    }
+    x.textAlign = "center";
+    x.fillStyle = "#f7c948";
+    x.font = "bold 60px 'Microsoft JhengHei',sans-serif";
+    x.fillText("🎡 2027 跨年幸运转盘", 540, 190);
+    x.fillStyle = "#f3d9a0";
+    x.font = "30px 'Microsoft JhengHei',sans-serif";
+    x.fillText("每人一次 · 必中 ¥5–¥100", 540, 248);
+    x.fillStyle = "#ffe9b8";
+    x.font = "42px 'Microsoft JhengHei',sans-serif";
+    x.fillText(amount >= 100 ? "👑 我抽中了 👑" : "我抽中了", 540, 420);
+    const gold = x.createLinearGradient(0, 460, 0, 640);
+    gold.addColorStop(0, "#ffe9a8");
+    gold.addColorStop(0.5, "#f7c948");
+    gold.addColorStop(1, "#d9a93c");
+    x.fillStyle = gold;
+    x.font = "800 190px 'Microsoft JhengHei',sans-serif";
+    x.fillText("¥" + amount, 540, 620);
+    x.fillStyle = "#ffe9b8";
+    x.font = "bold 44px 'Microsoft JhengHei',sans-serif";
+    x.fillText(amount >= 100 ? "👑 天选之人" : amount >= 50 ? "🎉 手气爆棚" : "🧧 好运入账", 540, 700);
+    x.fillStyle = "#f3d9a0";
+    x.font = "34px 'Microsoft JhengHei',sans-serif";
+    x.fillText("—— " + (nick || "神秘好友") + " 的手气 ——", 540, 768);
+    x.strokeStyle = "rgba(217,169,60,.6)"; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(120, 812); x.lineTo(960, 812); x.stroke();
+    // 离线 QR（指向转盘页）
+    const qr = qrcode(0, "M");
+    qr.addData(location.origin + "/lottery");
+    qr.make();
+    const n = qr.getModuleCount(), qs = 190, cell = qs / (n + 8), qx = 90, qy = 848;
+    x.fillStyle = "#fff"; x.fillRect(qx, qy, qs, qs);
+    x.fillStyle = "#000";
+    for (let r = 0; r < n; r++)
+      for (let c = 0; c < n; c++)
+        if (qr.isDark(r, c)) x.fillRect(qx + (c + 4) * cell, qy + (r + 4) * cell, cell + 0.3, cell + 0.3);
+    x.strokeStyle = "#d9a93c"; x.lineWidth = 3; x.strokeRect(qx - 8, qy - 8, qs + 16, qs + 16);
+    x.textAlign = "left";
+    x.fillStyle = "#f7c948";
+    x.font = "bold 38px 'Microsoft JhengHei',sans-serif";
+    x.fillText("扫码试试手气 →", 330, 900);
+    x.fillStyle = "#f3d9a0";
+    x.font = "30px 'Microsoft JhengHei',sans-serif";
+    x.fillText("newyear.zzurvanaes.info/lottery", 330, 955);
+    x.fillText(new Date().toLocaleDateString("zh-CN") + " · 跨年开奖", 330, 1005);
+    return cv.toDataURL("image/png");
+  }
+
+  let shareUrl = null;
+  function openShare() {
+    if (!state || !state.me || !state.me.spun) return;
+    shareUrl = drawShareCard(state.me.amount, state.me.nickname);
+    $("shareImg").src = shareUrl;
+    $("shareOverlay").hidden = false;
+  }
+  $("shareBtn").addEventListener("click", openShare);
+  $("shareBtn2").addEventListener("click", openShare);
+  $("shareDownload").addEventListener("click", () => {
+    if (!shareUrl) return;
+    const a = document.createElement("a");
+    a.href = shareUrl;
+    a.download = "跨年转盘-¥" + state.me.amount + ".png";
+    a.click();
+    toast("卡片已保存，快去分享 📸");
+  });
+  $("shareCopy").addEventListener("click", () => {
+    const txt = "我在 2027 跨年幸运转盘抽中了 ¥" + state.me.amount + "！🎡 每人一次必中 ¥5–¥100，来试试手气 → " + location.origin + "/lottery";
+    const done = () => toast("分享文案已复制 📋");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+    } else fallbackCopy(txt, done);
+  });
+  function fallbackCopy(txt, done) {
+    const ta = document.createElement("textarea");
+    ta.value = txt;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动长按图片分享"); }
+    ta.remove();
+  }
+  $("shareClose").addEventListener("click", () => { $("shareOverlay").hidden = true; });
+
+  /* ---- 环境烟花：轻量粒子，间歇绽放，页面隐藏时暂停 ---- */
+  const fx = $("lotteryFx"), fxc = fx.getContext("2d");
+  let parts = [], fxRun = false;
+  function fxSize() { fx.width = innerWidth; fx.height = innerHeight; }
+  fxSize();
+  addEventListener("resize", fxSize);
+  function fxBurst(x0, y0) {
+    const color = ["#f7c948", "#ff6b5e", "#ffe9a8", "#ff9d7a"][Math.floor(Math.random() * 4)];
+    const n = 26 + Math.floor(Math.random() * 14);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = 1.2 + Math.random() * 2.6;
+      parts.push({ x: x0, y: y0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, decay: 0.008 + Math.random() * 0.012, color, r: 1.2 + Math.random() * 1.8 });
+    }
+    if (!fxRun) { fxRun = true; requestAnimationFrame(fxFrame); }
+  }
+  function fxFrame() {
+    fxc.clearRect(0, 0, fx.width, fx.height);
+    fxc.globalCompositeOperation = "lighter";
+    parts = parts.filter(p => p.life > 0);
+    for (const p of parts) {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.02; p.vx *= 0.985; p.vy *= 0.985; p.life -= p.decay;
+      fxc.globalAlpha = Math.max(0, p.life) * 0.8;
+      fxc.fillStyle = p.color;
+      fxc.beginPath();
+      fxc.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      fxc.fill();
+    }
+    fxc.globalAlpha = 1;
+    fxc.globalCompositeOperation = "source-over";
+    if (parts.length) requestAnimationFrame(fxFrame); else fxRun = false;
+  }
+  function scheduleBurst() {
+    setTimeout(() => {
+      if (!document.hidden && !REDUCED) fxBurst(fx.width * (0.12 + Math.random() * 0.76), fx.height * (0.08 + Math.random() * 0.4));
+      scheduleBurst();
+    }, 4500 + Math.random() * 4500);
+  }
+  if (!REDUCED) scheduleBurst();
+
   function load() {
     api("/api/lottery")
       .then(j => { state = j; render(); })
@@ -462,7 +701,7 @@
     if (spinning) return;
     if (!confirm("每人只能抽一次，转完即定格。开始抽奖？")) return;
     $("spinBtn").disabled = true;
-    $("spinBtn").textContent = "…";
+    $("spinBtn").textContent = "转动中…";
     // 先向服务端要结果（防篡改），再播转盘动画落到对应格
     api("/api/lottery/spin", {
       method: "POST",

@@ -8,13 +8,16 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎡</text></svg>">
 </head>
 <body>
+<canvas id="lotteryFx" aria-hidden="true"></canvas>
 <div class="moon" aria-hidden="true"></div>
 <main class="auth-wrap">
   <div class="auth-card lottery-card">
     <h1>🎡 2027 跨年幸运转盘</h1>
     <p class="auth-sub">注册并上传<b>支付宝收款码</b>即可转动转盘<br>每人一次 · 奖金 ¥5–¥100 · 站长按收款码转账</p>
     <p id="nyCountdown" class="lottery-countdown">🎆 距 2027 新年加载中…</p>
+    <button type="button" id="soundBtn" class="sound-toggle" aria-pressed="true">🔊 音效开</button>
     <p id="lotteryStatus" class="lottery-status" aria-live="polite">加载中…</p>
+    <div id="winnerTicker" class="winner-ticker" hidden><div class="wt-track" id="wtTrack"></div></div>
 
     <section id="loginHint" hidden>
       <p class="create-note">参加抽奖需要账号：先登入或注册，再上传收款码解锁转盘。</p>
@@ -48,6 +51,7 @@
         <span class="prize-mine-label">🎉 我的奖金</span>
         <span class="prize-mine-amount" id="myAmount">¥--</span>
         <p class="prize-mine-note">站长会按你上传的收款码转账，请留意支付宝到账。<br>收款码已锁定，发放完成前请勿撤回。</p>
+        <button type="button" id="shareBtn2" class="btn-ghost share-mine-btn">生成我的中奖卡片 📸</button>
       </div>
     </section>
 
@@ -86,12 +90,26 @@
     <p class="prize-big" id="prizeBig">¥--</p>
     <p class="create-note">奖金已定格，站长会按你的收款码转账。<br>可在「我的奖金」随时查看。</p>
     <div class="modal-actions">
+      <button type="button" id="shareBtn" class="btn-ghost">晒手气 📸</button>
       <button type="button" id="prizeClose" class="btn-main">收下好运 🎉</button>
     </div>
   </div>
 </div>
 
+<div id="shareOverlay" class="overlay" hidden>
+  <div class="modal share-modal" role="dialog" aria-modal="true" aria-label="中奖分享卡片">
+    <h2>📸 我的中奖卡片</h2>
+    <img id="shareImg" alt="中奖分享卡片预览">
+    <div class="modal-actions">
+      <button type="button" id="shareDownload" class="btn-main">保存图片</button>
+      <button type="button" id="shareCopy" class="btn-ghost">复制文案</button>
+      <button type="button" id="shareClose" class="btn-ghost">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
+<script src="/qrcode.js?v=__V__"></script>
 <script src="/lottery.js?v=__V__"></script>
 </body>
 </html>

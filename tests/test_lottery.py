@@ -194,7 +194,7 @@ def main():
         check("spin-ok", s == 200 and amtB in AMOUNTS, (s, b))
         s, b, _ = req("GET", "/api/lottery", cookie=ckB)
         check("me-spun", b["me"]["spun"] is True and b["me"]["amount"] == amtB
-              and b["spinCount"] == 1, b)
+              and b["me"].get("nickname") and b["spinCount"] == 1, b)
         s, b, _ = spin(ckB)
         check("respin-409", s == 409, (s, b))
         s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckB)
@@ -239,12 +239,17 @@ def main():
         check("lottery-page", r.status == 200 and "wheelCanvas" in html
               and "切勿上传「付款码」" in html and "prizeTable" in html
               and 'href="/lottery/admin"' in html
-              and "nyCountdown" in html and "prizeTitle" in html and "粘贴" in html)
+              and "nyCountdown" in html and "prizeTitle" in html and "粘贴" in html
+              and "qrcode.js" in html and "shareOverlay" in html
+              and "winnerTicker" in html and "lotteryFx" in html and "soundBtn" in html)
         s, b, _ = req("GET", "/lottery.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("lottery-js-ux", s == 200 and "acceptFile" in js and "paste" in js
               and "dragover" in js and "coin-rain" in js and "prize-jackpot" in js
               and "nyCountdown" in js and "relTime" in js and "prize-chip" in js, s)
+        check("lottery-js-round2", s == 200 and "tickSound" in js and "winSound" in js
+              and "drawShareCard" in js and "wtTrack" in js and "scheduleBurst" in js
+              and "ny_lottery_muted" in js and "vibrate" in js and "shareCopy" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")

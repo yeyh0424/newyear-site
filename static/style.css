@@ -565,6 +565,7 @@ body.loading #ownerName2, body.loading #treeId {
 .wheel-pointer {
   position: absolute; top: -10px; left: 50%; translate: -50% 0; z-index: 2;
   width: 30px; height: 40px;
+  transform-origin: 50% 20%;
   background: linear-gradient(180deg, #ffe9a8, #f7c948 45%, #d9a93c);
   clip-path: polygon(50% 100%, 0 18%, 28% 0, 72% 0, 100% 18%);
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .45));
@@ -699,7 +700,40 @@ body.loading #ownerName2, body.loading #treeId {
   .wheel-hub:not(:disabled) { animation: none; }
   .prize-modal.prize-jackpot::before { animation: none; }
   .coin-rain { display: none; }
+  .wt-track { animation: none; }
 }
+
+/* 三轮①：音效开关 */
+.sound-toggle {
+  display: inline-block; margin: 10px auto 0;
+  padding: 5px 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #d9c9a3; background: #fff;
+  font-size: 13px; font-family: inherit; color: #7a4a10;
+}
+.sound-toggle[aria-pressed="false"] { opacity: .65; }
+
+/* 三轮③：环境烟花画布 + 中奖跑马灯 */
+#lotteryFx { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.winner-ticker {
+  margin: 10px auto 0; max-width: 340px; overflow: hidden;
+  border-radius: 999px; border: 1px solid rgba(217, 169, 60, .45);
+  background: rgba(247, 201, 72, .10);
+}
+.wt-track {
+  display: flex; width: max-content; padding: 6px 0;
+  animation: wt-scroll var(--wt-dur, 20s) linear infinite;
+}
+.winner-ticker:hover .wt-track { animation-play-state: paused; }
+.wt-track span { padding: 0 18px; font-size: 13px; color: #7a4a10; white-space: nowrap; }
+@keyframes wt-scroll { to { transform: translateX(-50%); } }
+
+/* 三轮②：中奖分享卡片 */
+.share-modal { max-width: 440px; }
+#shareImg {
+  display: block; width: 100%; margin: 10px 0; border-radius: 12px;
+  border: 1px solid #d9a93c; box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+}
+.share-mine-btn { margin-top: 10px; width: 100%; }
 
 /* 站长台账 */
 .lottery-participants { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; }
