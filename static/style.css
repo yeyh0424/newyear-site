@@ -700,10 +700,15 @@ body.loading #ownerName2, body.loading #treeId {
 .la-ctrl-on { color: #2e5d31; }
 .la-ctrl-off { color: #8f1d22; }
 .la-ctrl-note { margin: 0; font-size: 12px; color: #7a5c44; }
-.la-controls input[type="datetime-local"] {
-  padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(179, 36, 42, .3);
+.la-controls input[type="date"] {
+  width: 140px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(179, 36, 42, .3);
   background: #fff; font-size: 13px; color: #4a2c1a;
 }
+.la-time-sel {
+  padding: 6px 4px; border-radius: 8px; border: 1px solid rgba(179, 36, 42, .3);
+  background: #fff; font-size: 13px; color: #4a2c1a; font-variant-numeric: tabular-nums;
+}
+.la-time-colon { font-weight: 700; color: #7a2a1a; margin: 0 2px; }
 /* 操作审计 */
 .la-audit { margin-top: 14px; font-size: 13px; color: #4a2c1a; }
 .la-audit summary { cursor: pointer; font-weight: 700; padding: 6px 0; }

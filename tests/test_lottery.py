@@ -297,6 +297,13 @@ def main():
               and "laControls" in body and "pauseBtn" in body and "deadlineInput" in body
               and "startInput" in body and "startSave" in body
               and "laAudit" in body and "laCopyUnpaid" in body, s)
+        # 控制⑤：时间选择器 24 小时制（date + 时/分下拉，弃 datetime-local）
+        check("admin-time-24h", 'type="date" id="startInput"' in body
+              and 'type="date" id="deadlineInput"' in body
+              and "datetime-local" not in body
+              and 'id="startHour"' in body and 'id="startMin"' in body
+              and 'id="deadlineHour"' in body and 'id="deadlineMin"' in body
+              and "24 小时制" in body, body[:200])
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
@@ -306,6 +313,8 @@ def main():
               and "renderControls" in js and "renderAudit" in js and "saveControls" in js
               and "/api/lottery/controls" in js and "laCopyUnpaid" in js
               and "startSave" in js and "curStart" in js
+              and "fillTimeSelects" in js and "getTime" in js and "setTime" in js
+              and "h < 24" in js and "m < 60" in js
               and "freshEntry" in js and "30000" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
