@@ -23,6 +23,20 @@
       <div class="la-stat la-stat-gold"><b id="statUnpaid">-</b><span>待返款金额</span></div>
     </section>
 
+    <section class="la-budget" id="laBudget" aria-label="预算看板">
+      <p class="la-budget-line">📊 预期支出 <b id="budExpected">-</b>
+        <small>（¥<span id="budEv">-</span>/人 × <span id="budCount">-</span> 人报名，按公示概率期望）</small>
+        · 实际已抽 <b id="budActual">-</b></p>
+      <div class="la-budget-set">
+        <label class="la-budget-label">预算上限 ¥
+          <input type="number" id="budLimit" min="0" max="1000000" step="1" placeholder="未设" aria-label="预算上限（元）">
+        </label>
+        <button type="button" id="budSave" class="btn-ghost la-btn">保存上限</button>
+        <button type="button" id="budClear" class="btn-ghost la-btn">清除</button>
+      </div>
+      <p id="budBanner" class="la-budget-banner" hidden></p>
+    </section>
+
     <section class="la-toolbar">
       <div class="la-tabs" role="tablist" aria-label="筛选">
         <button type="button" class="picked" data-filter="all">全部</button>

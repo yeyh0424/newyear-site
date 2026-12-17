@@ -213,6 +213,7 @@ def main():
         check("public-results", s == 200 and b["spinCount"] == 3 and len(b["results"]) == 3
               and all(r["amount"] in AMOUNTS and r.get("at") for r in b["results"])
               and "alipay" not in json.dumps(b), (s, b))
+        check("sha-not-public", "dupWith" not in json.dumps(b) and "alipay_sha" not in json.dumps(b), b)
 
         # 站长台账 + 收款码鉴权
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckB)
@@ -221,6 +222,15 @@ def main():
         parts = {p["uid"]: p for p in b.get("participants", [])}
         check("admin-list-ok", s == 200 and len(parts) == 4
               and parts[uidB]["amount"] == amtB and parts[uidD]["amount"] is None, (s, b))
+        # 风控①：B/C/A 传同一张 PNG → 互相标重复；D 传 GIF → 无重复
+        check("dup-detect", set(parts[uidB]["dupWith"]) == {bA["nickname"], bC["nickname"]}
+              and set(parts[uidC]["dupWith"]) == {bA["nickname"], bB["nickname"]}
+              and parts[uidD]["dupWith"] == [], parts)
+        # 风控②：预算看板形状（ev=13.35，expected=人数×ev，actual=已抽总额）
+        bud = b.get("budget") or {}
+        check("budget-shape", bud.get("ev") == 13.35 and bud.get("expected") == 53.4
+              and bud.get("actual") == sum(p["amount"] or 0 for p in parts.values())
+              and bud.get("limit") is None, bud)
         s, b, _ = req("GET", "/api/lottery/qr/%d" % uidB)
         check("qr-anon-403", s == 403, (s, b))
         s, b, _ = req("GET", "/api/lottery/qr/%d" % uidB, cookie=ckC)
@@ -276,11 +286,14 @@ def main():
         s, body, h = page("/lottery/admin", cookie=ckA)
         check("admin-page-ok", s == 200 and "laGrid" in body and "laStats" in body
               and "待返款金额" in body and "已返款" in body and "lottery-admin.js" in body
-              and "noindex" in body and "__V__" not in body, s)
+              and "noindex" in body and "__V__" not in body
+              and "laBudget" in body and "budLimit" in body and "budBanner" in body, s)
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
-              and "/api/lottery/qr/" in js and "markPaid" in js, s)
+              and "/api/lottery/qr/" in js and "markPaid" in js
+              and "renderBudget" in js and "dupWith" in js and "la-dup" in js
+              and "/api/lottery/budget" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
         def paid(cookie, target, flag=True):
@@ -308,6 +321,25 @@ def main():
         check("paid-not-public", "paid" not in json.dumps(b), b)
         s, b, _ = paid(ckA, uidB, False)
         check("unpaid-ok", s == 200 and b.get("paidAt") is None, (s, b))
+
+        # 风控②：预算上限（仅站长；预警用，不拦截抽奖）
+        def setbud(cookie, limit):
+            return req("POST", "/api/lottery/budget", {"limit": limit}, cookie=cookie)
+
+        s, b, _ = setbud(None, 100)
+        check("budget-anon-401", s == 401, (s, b))
+        s, b, _ = setbud(ckB, 100)
+        check("budget-peer-403", s == 403, (s, b))
+        s, b, _ = setbud(ckA, "abc")
+        check("budget-bad-400", s == 400, (s, b))
+        s, b, _ = setbud(ckA, 100)
+        s2, b2, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        check("budget-set-ok", s == 200 and b.get("limit") == 100
+              and b2["budget"]["limit"] == 100, (b, b2.get("budget")))
+        s, b, _ = setbud(ckA, None)
+        s2, b2, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        check("budget-clear-ok", s == 200 and b.get("limit") is None
+              and b2["budget"]["limit"] is None, (b, b2.get("budget")))
 
         # 一键清场脚本（仅在临时实例内跑，绝不触碰生产）
         shutil.copy(os.path.join(ROOT, "reset_lottery.py"), tmp)

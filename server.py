@@ -352,6 +352,18 @@ def init_db():
                          ("is_admin", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, ddl))
+        # 旧库迁移：users 补收款码指纹列（重复码检测），存量码图读盘回填
+        if "alipay_sha" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN alipay_sha TEXT")
+            for r in conn.execute("SELECT id,alipay_qr FROM users WHERE alipay_qr IS NOT NULL").fetchall():
+                try:
+                    with open(os.path.join(UPLOADS, os.path.basename(r["alipay_qr"])), "rb") as f:
+                        sha = hashlib.sha256(f.read()).hexdigest()
+                    conn.execute("UPDATE users SET alipay_sha=? WHERE id=?", (sha, r["id"]))
+                except OSError:
+                    pass
+        # 站长设置（预算上限等）
+        conn.execute("CREATE TABLE IF NOT EXISTS lottery_meta (k TEXT PRIMARY KEY, v TEXT)")
         # 旧库迁移：lottery_spins 补返款标记列（NULL=待返款）
         spin_cols = {r["name"] for r in conn.execute("PRAGMA table_info(lottery_spins)")}
         if "paid_at" not in spin_cols:
@@ -650,7 +662,8 @@ def lottery_upload(uid, image):
         with open(os.path.join(UPLOADS, fname), "wb") as f:
             f.write(raw)
         now = datetime.now(BJT).isoformat()
-        conn.execute("UPDATE users SET alipay_qr=?, alipay_at=? WHERE id=?", (fname, now, uid))
+        conn.execute("UPDATE users SET alipay_qr=?, alipay_at=?, alipay_sha=? WHERE id=?",
+                     (fname, now, hashlib.sha256(raw).hexdigest(), uid))
         conn.execute("INSERT OR IGNORE INTO lottery_entries (user_id,created_at) VALUES (?,?)", (uid, now))
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
     return {"ok": True, "entered": True, "entryCount": cnt}, None, 200
@@ -663,7 +676,7 @@ def lottery_withdraw(uid):
             return None, "已抽奖，无法撤回；奖金将按收款码发放", 403
         row = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (uid,)).fetchone()
         conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (uid,))
-        conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL WHERE id=?", (uid,))
+        conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL WHERE id=?", (uid,))
     if row and row["alipay_qr"]:
         try:
             os.remove(os.path.join(UPLOADS, os.path.basename(row["alipay_qr"])))
@@ -690,18 +703,48 @@ def lottery_admin_list(uid):
         if not _is_site_admin(conn, uid):
             return None, "仅站长可查看报名名单", 403
         rows = conn.execute(
-            "SELECT e.user_id,u.nickname,u.alipay_at,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
+            "SELECT e.user_id,u.nickname,u.alipay_at,u.alipay_sha,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
             " JOIN users u ON u.id=e.user_id"
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
+        lim = conn.execute("SELECT v FROM lottery_meta WHERE k='budget_limit'").fetchone()
+    # 重复收款码检测：同 SHA256 的其他帐号昵称（仅站长可见）
+    by_sha = {}
+    for r in rows:
+        if r["alipay_sha"]:
+            by_sha.setdefault(r["alipay_sha"], []).append(r["nickname"])
+    ev = round(sum(a * p for a, p in LOTTERY_PRIZES), 2)
+    actual = sum(r["amount"] or 0 for r in rows)
     return {
         "participants": [
             {"uid": r["user_id"], "nickname": r["nickname"],
              "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"],
-             "paidAt": r["paid_at"]}
+             "paidAt": r["paid_at"],
+             "dupWith": [n for n in by_sha.get(r["alipay_sha"], []) if n != r["nickname"]]
+                        if r["alipay_sha"] else []}
             for r in rows
         ],
+        "budget": {
+            "ev": ev,                                   # 每次抽奖期望支出
+            "expected": round(ev * len(rows), 2),       # 报名人数 × 期望
+            "actual": actual,                           # 实际已抽总额
+            "unpaid": sum(r["amount"] or 0 for r in rows if r["amount"] is not None and not r["paid_at"]),
+            "limit": float(lim["v"]) if lim else None,  # 站长设置的预算上限（None=未设）
+        },
     }, None, 200
+
+
+def lottery_set_budget(uid, limit):
+    """站长设置预算上限（None=清除）；仅用于管理台预警，不拦截抽奖。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可设置预算上限", 403
+        if limit is None:
+            conn.execute("DELETE FROM lottery_meta WHERE k='budget_limit'")
+        else:
+            conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES ('budget_limit',?)",
+                         (str(float(limit)),))
+    return {"ok": True, "limit": limit}, None, 200
 
 
 def lottery_set_paid(uid, target_uid, paid):
@@ -944,8 +987,9 @@ class Handler(BaseHTTPRequestHandler):
         m_upload = path == "/api/lottery/upload"
         m_spin = path == "/api/lottery/spin"
         m_paid = path == "/api/lottery/paid"
+        m_budget = path == "/api/lottery/budget"
         if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
-                or m_upload or m_spin or m_paid):
+                or m_upload or m_spin or m_paid or m_budget):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
@@ -1065,6 +1109,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "uid 无效"})
                 return
             data, err, code = lottery_set_paid(uid, target, bool(payload.get("paid")))
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_budget:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            raw = payload.get("limit")
+            if raw is None or raw == "":
+                limit = None
+            else:
+                try:
+                    limit = float(raw)
+                except (TypeError, ValueError):
+                    self._json(400, {"error": "预算上限须为数字"})
+                    return
+                if not 0 <= limit <= 1_000_000:
+                    self._json(400, {"error": "预算上限须在 0–1000000 元之间"})
+                    return
+            data, err, code = lottery_set_budget(uid, limit)
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:

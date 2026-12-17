@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const statusEl = $("laStatus");
   let participants = [];
+  let budget = null;
   let filter = "all";
   let keyword = "";
   let sortBy = "time";
@@ -73,6 +74,55 @@
     if (amounts.length) tb.appendChild(tr);
   }
 
+  /* ---- 预算看板：预期（人数×期望）vs 实际已抽，上限超限红色预警 ---- */
+  function renderBudget() {
+    if (!budget) return;
+    $("budEv").textContent = budget.ev;
+    $("budCount").textContent = participants.length;
+    $("budExpected").textContent = "¥" + budget.expected;
+    $("budActual").textContent = "¥" + budget.actual;
+    if (document.activeElement !== $("budLimit")) {
+      $("budLimit").value = budget.limit == null ? "" : budget.limit;
+    }
+    const banner = $("budBanner");
+    banner.classList.remove("la-banner-over", "la-banner-warn", "la-banner-ok");
+    if (budget.limit != null && budget.actual > budget.limit) {
+      banner.textContent = "🚨 实际支出 ¥" + budget.actual + " 已超预算上限 ¥" + budget.limit
+        + "（超 ¥" + (budget.actual - budget.limit).toFixed(2) + "），请暂停发放并核对！";
+      banner.classList.add("la-banner-over");
+    } else if (budget.actual > budget.expected) {
+      banner.textContent = "⚠️ 实际支出 ¥" + budget.actual + " 高于预期 ¥" + budget.expected
+        + "（手气偏高额档，人少时属正常波动）";
+      banner.classList.add("la-banner-warn");
+    } else {
+      banner.textContent = "✅ 实际支出 ¥" + budget.actual + " 未超预期 ¥" + budget.expected
+        + (budget.limit != null ? "，距上限 ¥" + budget.limit + " 还有 ¥" + (budget.limit - budget.actual).toFixed(2) : "");
+      banner.classList.add("la-banner-ok");
+    }
+    banner.hidden = false;
+  }
+  function saveBudget(limit) {
+    api("/api/lottery/budget", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: limit }),
+    })
+      .then(j => {
+        budget.limit = j.limit;
+        renderBudget();
+        toast(limit == null ? "已清除预算上限" : "预算上限已设为 ¥" + limit);
+      })
+      .catch(err => toast(err.message, 3200));
+  }
+  $("budSave").addEventListener("click", () => {
+    const v = $("budLimit").value.trim();
+    if (v === "") { saveBudget(null); return; }
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 1000000) { toast("预算上限须为 0–1000000 的数字"); return; }
+    saveBudget(n);
+  });
+  $("budClear").addEventListener("click", () => { $("budLimit").value = ""; saveBudget(null); });
+
   /* ---- 卡片网格 ---- */
   function visible() {
     let list = participants.slice();
@@ -100,7 +150,8 @@
     for (const p of list) {
       const card = document.createElement("div");
       card.className = "la-item" + (p.amount != null ? " la-item-spun" : "")
-        + (p.paidAt ? " la-item-paid" : "");
+        + (p.paidAt ? " la-item-paid" : "")
+        + (p.dupWith && p.dupWith.length ? " la-item-dup" : "");
       const img = document.createElement("img");
       img.className = "la-qr";
       img.src = "/api/lottery/qr/" + p.uid;
@@ -128,6 +179,14 @@
       card.appendChild(nick);
       card.appendChild(badge);
       card.appendChild(meta);
+      // 重复收款码红标：同一张码被多个帐号上传（疑似小号），转账前先核对
+      if (p.dupWith && p.dupWith.length) {
+        const dup = document.createElement("span");
+        dup.className = "la-dup";
+        dup.textContent = "⚠️ 与「" + p.dupWith.join("、") + "」的收款码相同";
+        dup.title = "同一张图片被多个帐号上传，疑似同人多号，请人工核对后再转账";
+        card.appendChild(dup);
+      }
       if (p.amount != null) {
         const payBtn = document.createElement("button");
         payBtn.type = "button";
@@ -185,10 +244,11 @@
   }
   $("laExport").addEventListener("click", () => {
     if (!participants.length) { toast("还没有可导出的报名数据"); return; }
-    const rows = [["昵称", "中奖金额", "返款状态", "报名时间", "抽奖时间", "返款时间"]];
+    const rows = [["昵称", "中奖金额", "返款状态", "重复码", "报名时间", "抽奖时间", "返款时间"]];
     for (const p of visible()) {
       rows.push([p.nickname, p.amount != null ? p.amount : "",
         p.paidAt ? "已返款" : (p.amount != null ? "待返款" : "未抽奖"),
+        (p.dupWith || []).join("、"),
         fmtTime(p.uploadedAt), fmtTime(p.spunAt), fmtTime(p.paidAt)]);
     }
     const csv = "﻿" + rows.map(r => r.map(csvCell).join(",")).join("\r\n");
@@ -221,7 +281,9 @@
     api("/api/lottery/admin")
       .then(j => {
         participants = j.participants || [];
+        budget = j.budget || null;
         renderStats();
+        renderBudget();
         renderGrid();
       })
       .catch(err => {

@@ -97,7 +97,11 @@ def main():
                 conn.execute("DELETE FROM lottery_entries")
             if "lottery_spins" in have:
                 conn.execute("DELETE FROM lottery_spins")
-            conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL")
+            ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+            if "alipay_sha" in ucols:
+                conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL")
+            else:
+                conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL")
 
         left = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"] \
             if "lottery_entries" in have else 0

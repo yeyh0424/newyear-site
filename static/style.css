@@ -659,6 +659,30 @@ body.loading #ownerName2, body.loading #treeId {
   color: #fff; font-size: 11px; font-style: normal; font-weight: 700;
   vertical-align: -4px; border: 1px solid rgba(255, 233, 184, .55);
 }
+/* 风控：管理台预算看板 */
+.la-budget {
+  margin: 10px 0 4px; padding: 10px 14px; border-radius: 12px;
+  background: rgba(255, 248, 230, .6); border: 1px solid rgba(184, 134, 11, .3);
+}
+.la-budget-line { margin: 0 0 8px; font-size: 14px; color: #5c161d; }
+.la-budget-line small { color: #7a2a1a; opacity: .8; }
+.la-budget-set { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.la-budget-label { font-size: 13px; color: #7a2a1a; }
+.la-budget-label input {
+  width: 110px; padding: 5px 8px; border-radius: 8px; font-size: 14px;
+  border: 1px solid rgba(184, 134, 11, .45); background: #fffdf5; color: #5c161d;
+}
+.la-budget-banner { margin: 8px 0 0; font-size: 13px; padding: 7px 10px; border-radius: 8px; }
+.la-banner-over { background: rgba(179, 36, 42, .14); color: #8f1d22; font-weight: 700; border: 1px solid rgba(179, 36, 42, .5); }
+.la-banner-warn { background: rgba(247, 201, 72, .2); color: #7a2a1a; border: 1px solid rgba(184, 134, 11, .4); }
+.la-banner-ok { background: rgba(46, 125, 50, .1); color: #2e5d31; border: 1px solid rgba(46, 125, 50, .3); }
+/* 风控：重复收款码红标 */
+.la-item-dup { border: 2px solid rgba(179, 36, 42, .65) !important; }
+.la-dup {
+  display: block; margin-top: 6px; padding: 5px 8px; border-radius: 8px;
+  font-size: 12px; font-weight: 700; color: #8f1d22;
+  background: rgba(179, 36, 42, .12); border: 1px dashed rgba(179, 36, 42, .5);
+}
 .prize-chip {
   display: inline-block; width: 12px; height: 12px; border-radius: 3px;
   margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(126, 24, 29, .4);
