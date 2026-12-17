@@ -3,55 +3,70 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>新年祝福 · 跨年抽奖</title>
+<title>新年祝福 · 跨年幸运转盘</title>
 <link rel="stylesheet" href="/style.css?v=__V__">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎁</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎡</text></svg>">
 </head>
 <body>
 <div class="moon" aria-hidden="true"></div>
 <main class="auth-wrap">
   <div class="auth-card lottery-card">
-    <h1>🎁 2027 跨年抽奖</h1>
-    <p class="auth-sub">注册并上传<b>支付宝收款码</b>即自动报名<br>站长开奖后公布中奖名单，奖金按收款码私下转账</p>
+    <h1>🎡 2027 跨年幸运转盘</h1>
+    <p class="auth-sub">注册并上传<b>支付宝收款码</b>即可转动转盘<br>每人一次 · 奖金 ¥5–¥100 · 站长按收款码转账</p>
     <p id="lotteryStatus" class="lottery-status" aria-live="polite">加载中…</p>
 
     <section id="loginHint" hidden>
-      <p class="create-note">参加抽奖需要账号：先登入或注册，再上传收款码报名。</p>
+      <p class="create-note">参加抽奖需要账号：先登入或注册，再上传收款码解锁转盘。</p>
       <a class="btn-main auth-submit lottery-go" href="/">去登入 / 注册 →</a>
     </section>
 
     <section id="uploadBox" hidden>
       <div class="lottery-warn">
         ⚠️ 请上传「<b>收款码</b>」（别人扫了给你转钱用的二维码），<b>切勿上传「付款码」</b>——付款码泄露会被盗刷！
-        收款码仅站长可见，只用于发放奖金；开奖前可随时撤回并删除。
+        收款码仅站长可见，只用于发放奖金；抽奖前可随时撤回并删除。
       </div>
       <label class="field">选择收款码截图（PNG/JPG/GIF/WebP，≤2MB）
         <input type="file" id="qrFile" accept="image/png,image/jpeg,image/gif,image/webp">
       </label>
       <img id="qrPreview" class="lottery-preview" hidden alt="收款码预览">
-      <button type="button" id="uploadBtn" class="btn-main auth-submit">上传并报名 🎁</button>
+      <button type="button" id="uploadBtn" class="btn-main auth-submit">上传并解锁转盘 🎡</button>
     </section>
 
-    <section id="enteredBox" hidden>
-      <p class="lottery-entered">✅ 已报名成功，等待站长开奖。祝你好运！</p>
+    <section id="wheelBox" hidden>
+      <div class="wheel-wrap" id="wheelWrap">
+        <canvas id="wheelCanvas" width="640" height="640" aria-label="幸运转盘，奖金 5 到 100 元"></canvas>
+        <div class="wheel-pointer" aria-hidden="true"></div>
+        <button type="button" id="spinBtn" class="wheel-hub">抽奖</button>
+      </div>
+      <p class="wheel-hint">🎯 每人限抽一次，结果由服务端定格 · 转完即中奖</p>
       <button type="button" id="withdrawBtn" class="btn-ghost auth-submit">撤回报名并删除收款码</button>
     </section>
 
-    <section id="winnersBox" hidden>
-      <h2 class="lottery-h2">🏆 中奖名单</h2>
-      <p id="myWin" class="lottery-mewin" hidden>🎉 恭喜中奖！站长会按你的收款码转账，请留意支付宝到账。</p>
-      <ol id="winnerList" class="lottery-winners"></ol>
+    <section id="myPrizeBox" hidden>
+      <div class="prize-mine">
+        <span class="prize-mine-label">🎉 我的奖金</span>
+        <span class="prize-mine-amount" id="myAmount">¥--</span>
+        <p class="prize-mine-note">站长会按你上传的收款码转账，请留意支付宝到账。<br>收款码已锁定，发放完成前请勿撤回。</p>
+      </div>
+    </section>
+
+    <section class="lottery-rules">
+      <h2 class="lottery-h2">🎁 奖项与概率（公示）</h2>
+      <table class="prize-table" id="prizeTable">
+        <thead><tr><th>奖金</th><th>概率</th><th>转盘格数</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="create-note">转盘 20 格与概率一一对应（格数 ÷ 20 = 概率）；中奖金额由服务端系统级随机源加权抽取，转盘动画仅呈现结果。</p>
+    </section>
+
+    <section id="resultsBox" hidden>
+      <h2 class="lottery-h2">🏆 最新中奖</h2>
+      <ul id="resultList" class="lottery-results"></ul>
     </section>
 
     <section id="adminBox" hidden>
-      <h2 class="lottery-h2">🔑 站长开奖</h2>
-      <div id="drawRow" class="lottery-draw-row">
-        <label class="field">中奖人数
-          <input id="drawCount" type="number" min="1" max="10" value="3">
-        </label>
-        <button type="button" id="drawBtn" class="btn-main lottery-draw-btn">开奖 🎲</button>
-      </div>
-      <p class="create-note">开奖使用系统级随机源，一次定榜不可重抽。下方收款码仅你可见，点击可放大核对转账。</p>
+      <h2 class="lottery-h2">🔑 站长台账</h2>
+      <p class="create-note">下方收款码仅你可见，点击可放大核对；按「奖金」列金额向对应收款码转账即可。</p>
       <div id="participantList" class="lottery-participants"></div>
     </section>
 
@@ -61,6 +76,19 @@
     </div>
   </div>
 </main>
+
+<div id="prizeOverlay" class="overlay" hidden>
+  <div class="modal prize-modal" role="dialog" aria-modal="true" aria-label="中奖结果">
+    <div class="prize-burst" aria-hidden="true"></div>
+    <h2>🧧 恭喜中奖</h2>
+    <p class="prize-big" id="prizeBig">¥--</p>
+    <p class="create-note">奖金已定格，站长会按你的收款码转账。<br>可在「我的奖金」随时查看。</p>
+    <div class="modal-actions">
+      <button type="button" id="prizeClose" class="btn-main">收下好运 🎉</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <script src="/lottery.js?v=__V__"></script>
 </body>

@@ -60,7 +60,7 @@ UPLOAD_MAX = 2 * 1024 * 1024        # 解码后图片上限 2MB
 UPLOAD_BODY_MAX = 3 * 1024 * 1024   # base64 JSON 请求体上限 3MB
 UPLOAD_COOLDOWN = 10.0
 _last_upload = {}                   # ip -> monotonic
-LOTTERY_MAX_WINNERS = 10
+LOTTERY_PRIZES = ((100, 0.05), (50, 0.10), (20, 0.25), (10, 0.30), (5, 0.30))  # 金额→概率，和为 1
 
 # 控制字符与双向覆盖字符（防昵称/留言视觉欺骗）；留言保留换行
 _BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
@@ -339,10 +339,10 @@ def init_db():
                 user_id INTEGER PRIMARY KEY REFERENCES users(id),
                 created_at TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS lottery_winners (
+            CREATE TABLE IF NOT EXISTS lottery_spins (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id),
-                rank INTEGER NOT NULL,
-                drawn_at TEXT NOT NULL
+                amount INTEGER NOT NULL,
+                spun_at TEXT NOT NULL
             );
             """
         )
@@ -357,6 +357,10 @@ def init_db():
             "UPDATE users SET is_admin=1 WHERE id=(SELECT MIN(id) FROM users)"
             " AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin=1)"
         )
+        # 旧「站长开奖」表退役（转盘版改用 lottery_spins）；仅空表才清理，有数据则保留
+        if conn.execute("SELECT name FROM sqlite_master WHERE name='lottery_winners'").fetchone():
+            if not conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
+                conn.execute("DROP TABLE lottery_winners")
 
 
 def get_tree_public(tree_id):
@@ -569,14 +573,26 @@ def _is_site_admin(conn, uid):
     return bool(row and row["is_admin"])
 
 
+def pick_prize():
+    """加权随机金额：系统级随机源，概率见 LOTTERY_PRIZES（纯函数，便于分布测试）。"""
+    r = secrets.SystemRandom().random()
+    acc = 0.0
+    for amount, p in LOTTERY_PRIZES:
+        acc += p
+        if r < acc:
+            return amount
+    return LOTTERY_PRIZES[-1][0]
+
+
 def lottery_state(uid):
     """公开状态 + 登入者个人状态；收款码文件绝不出现在公开响应里。"""
     with _db_lock, db() as conn:
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
-        winners = conn.execute(
-            "SELECT w.user_id,w.rank,u.nickname FROM lottery_winners w"
-            " JOIN users u ON u.id=w.user_id ORDER BY w.rank"
+        spins = conn.execute(
+            "SELECT s.user_id,s.amount,u.nickname FROM lottery_spins s"
+            " JOIN users u ON u.id=s.user_id ORDER BY s.spun_at DESC, s.user_id DESC LIMIT 50"
         ).fetchall()
+        spin_cnt = conn.execute("SELECT COUNT(*) c FROM lottery_spins").fetchone()["c"]
         me = None
         if uid is not None:
             u = conn.execute("SELECT alipay_qr,is_admin FROM users WHERE id=?", (uid,)).fetchone()
@@ -584,16 +600,19 @@ def lottery_state(uid):
                 entered = conn.execute(
                     "SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)
                 ).fetchone() is not None
+                sp = conn.execute("SELECT amount FROM lottery_spins WHERE user_id=?", (uid,)).fetchone()
                 me = {
                     "hasQr": u["alipay_qr"] is not None,
                     "entered": entered,
-                    "won": any(w["user_id"] == uid for w in winners),
+                    "spun": sp is not None,
+                    "amount": sp["amount"] if sp else None,
                     "isAdmin": bool(u["is_admin"]),
                 }
     return {
         "entryCount": cnt,
-        "drawn": len(winners) > 0,
-        "winners": [{"nickname": w["nickname"], "rank": w["rank"]} for w in winners],
+        "spinCount": spin_cnt,
+        "prizes": [{"amount": a, "prob": p} for a, p in LOTTERY_PRIZES],
+        "results": [{"nickname": r["nickname"], "amount": r["amount"]} for r in spins],
         "me": me,
     }
 
@@ -612,8 +631,8 @@ def lottery_upload(uid, image):
     if not ext:
         return None, "文件内容不是有效图片", 400
     with _db_lock, db() as conn:
-        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
-            return None, "已开奖，报名已截止", 403
+        if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
+            return None, "已抽奖，收款码已锁定用于发放奖金", 403
         fname = "alipay_%d%s" % (uid, ext)
         os.makedirs(UPLOADS, exist_ok=True)
         for old in os.listdir(UPLOADS):
@@ -632,10 +651,10 @@ def lottery_upload(uid, image):
 
 
 def lottery_withdraw(uid):
-    """撤回报名：删报名表行 + 本机码图，开奖后不可撤回。"""
+    """撤回报名：删报名表行 + 本机码图，抽奖后不可撤回（奖金待发放）。"""
     with _db_lock, db() as conn:
-        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
-            return None, "已开奖，无法撤回", 403
+        if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
+            return None, "已抽奖，无法撤回；奖金将按收款码发放", 403
         row = conn.execute("SELECT alipay_qr FROM users WHERE id=?", (uid,)).fetchone()
         conn.execute("DELETE FROM lottery_entries WHERE user_id=?", (uid,))
         conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL WHERE id=?", (uid,))
@@ -647,24 +666,17 @@ def lottery_withdraw(uid):
     return {"ok": True}, None, 200
 
 
-def lottery_draw(uid, count):
+def lottery_spin(uid):
+    """转盘抽奖：须已上传收款码报名，每人一次，金额由服务端加权随机定死。"""
     with _db_lock, db() as conn:
-        if not _is_site_admin(conn, uid):
-            return None, "仅站长可开奖", 403
-        if conn.execute("SELECT 1 FROM lottery_winners LIMIT 1").fetchone():
-            return None, "已开奖，结果已公布，不可重抽", 409
-        ids = [r["user_id"] for r in conn.execute("SELECT user_id FROM lottery_entries ORDER BY user_id")]
-        if not ids:
-            return None, "还没有人报名", 400
-        count = max(1, min(int(count), LOTTERY_MAX_WINNERS, len(ids)))
-        picked = secrets.SystemRandom().sample(ids, count)
+        if not conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)).fetchone():
+            return None, "请先上传收款码报名再抽奖", 403
+        if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
+            return None, "每人只能抽一次，结果已定格", 409
+        amount = pick_prize()
         now = datetime.now(BJT).isoformat()
-        winners = []
-        for rank, wuid in enumerate(picked, 1):
-            conn.execute("INSERT INTO lottery_winners (user_id,rank,drawn_at) VALUES (?,?,?)", (wuid, rank, now))
-            nick = conn.execute("SELECT nickname FROM users WHERE id=?", (wuid,)).fetchone()["nickname"]
-            winners.append({"nickname": nick, "rank": rank})
-    return {"ok": True, "winners": winners}, None, 200
+        conn.execute("INSERT INTO lottery_spins (user_id,amount,spun_at) VALUES (?,?,?)", (uid, amount, now))
+    return {"ok": True, "amount": amount}, None, 200
 
 
 def lottery_admin_list(uid):
@@ -672,14 +684,14 @@ def lottery_admin_list(uid):
         if not _is_site_admin(conn, uid):
             return None, "仅站长可查看报名名单", 403
         rows = conn.execute(
-            "SELECT e.user_id,u.nickname,u.alipay_at,w.rank FROM lottery_entries e"
+            "SELECT e.user_id,u.nickname,u.alipay_at,s.amount,s.spun_at FROM lottery_entries e"
             " JOIN users u ON u.id=e.user_id"
-            " LEFT JOIN lottery_winners w ON w.user_id=e.user_id ORDER BY e.created_at"
+            " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
     return {
         "participants": [
             {"uid": r["user_id"], "nickname": r["nickname"],
-             "uploadedAt": r["alipay_at"], "rank": r["rank"]}
+             "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"]}
             for r in rows
         ],
     }, None, 200
@@ -900,9 +912,9 @@ class Handler(BaseHTTPRequestHandler):
         m_pwd = path == "/api/auth/password"
         m_logout = path == "/api/auth/logout"
         m_upload = path == "/api/lottery/upload"
-        m_draw = path == "/api/lottery/draw"
+        m_spin = path == "/api/lottery/spin"
         if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
-                or m_upload or m_draw):
+                or m_upload or m_spin):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
@@ -1003,17 +1015,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps({"ok": True}),
                        extra={"Set-Cookie": self._session_cookie("", 0)})
             return
-        if m_draw:
+        if m_spin:
             uid = self._session_uid()
             if uid is None:
                 self._json(401, {"error": "未登入"})
                 return
-            try:
-                count = int(payload.get("count") or 1)
-            except (TypeError, ValueError):
-                self._json(400, {"error": "中奖人数须为整数"})
-                return
-            data, err, code = lottery_draw(uid, count)
+            data, err, code = lottery_spin(uid)
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:

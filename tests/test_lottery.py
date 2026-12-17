@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""抽奖功能测试：在临时目录起独立实例（port 8814，全新数据库），
-覆盖 收款码上传校验/报名/撤回/站长鉴权/开奖一次性/开奖后截止。
-绝不触碰生产 8804 的抽奖状态（开奖不可重抽）。跑完自清理。"""
+"""转盘抽奖测试：在临时目录起独立实例（port 8814，全新数据库），
+覆盖 收款码上传校验/报名/撤回/每人一次 spin/站长台账/概率分布。
+绝不触碰生产 8804 的抽奖数据。跑完自清理。"""
 import base64
 import json
 import os
@@ -19,6 +19,7 @@ PORT = 8814
 BASE = "http://127.0.0.1:%d" % PORT
 PASS = []
 FAIL = []
+AMOUNTS = {100, 50, 20, 10, 5}
 
 # 1×1 透明 PNG / GIF89a 最小图（文件头合法即可过 sniff）
 PNG = base64.b64decode(
@@ -26,7 +27,7 @@ PNG = base64.b64decode(
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
 
-def req(method, path, body=None, cookie=None, headers=None, raw=None):
+def req(method, path, body=None, cookie=None, headers=None):
     r = urllib.request.Request(BASE + path, method=method)
     r.add_header("Content-Type", "application/json")
     if cookie:
@@ -66,6 +67,10 @@ def upload(cookie, img_bytes, mime="png", ip="10.9.0.1"):
                headers={"CF-Connecting-IP": ip})
 
 
+def spin(cookie):
+    return req("POST", "/api/lottery/spin", {}, cookie=cookie)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="ny-lottery-test-")
     proc = None
@@ -89,17 +94,22 @@ def main():
         if not up:
             return
 
-        # 匿名状态
+        # 匿名状态 + 概率公示
         s, b, _ = req("GET", "/api/lottery")
-        check("anon-state", s == 200 and b["me"] is None and b["drawn"] is False and b["entryCount"] == 0, (s, b))
+        check("anon-state", s == 200 and b["me"] is None and b["entryCount"] == 0
+              and b["spinCount"] == 0 and b["results"] == [], (s, b))
+        probs = {p["amount"]: p["prob"] for p in b["prizes"]}
+        check("prize-table", probs == {100: 0.05, 50: 0.10, 20: 0.25, 10: 0.30, 5: 0.30}, probs)
 
-        # 注册 4 帐号（首个 = 站长；CF-Connecting-IP 区分注册冷却）
+        # 注册 5 帐号（首个 = 站长；CF-Connecting-IP 区分注册冷却）
         stamp = int(time.time()) % 100000
-        sA, bA, ckA = register("抽奖站长%d" % stamp, "10.9.0.11")
-        sB, bB, ckB = register("抽奖甲%d" % stamp, "10.9.0.12")
-        sC, bC, ckC = register("抽奖乙%d" % stamp, "10.9.0.13")
-        sD, bD, ckD = register("抽奖丙%d" % stamp, "10.9.0.14")
-        check("register-4", sA == sB == sC == sD == 200 and all([ckA, ckB, ckC, ckD]), (sA, sB, sC, sD))
+        sA, bA, ckA = register("转盘站长%d" % stamp, "10.9.0.11")
+        sB, bB, ckB = register("转盘甲%d" % stamp, "10.9.0.12")
+        sC, bC, ckC = register("转盘乙%d" % stamp, "10.9.0.13")
+        sD, bD, ckD = register("转盘丙%d" % stamp, "10.9.0.14")
+        sE, bE, ckE = register("转盘丁%d" % stamp, "10.9.0.15")
+        check("register-5", sA == sB == sC == sD == sE == 200 and all([ckA, ckB, ckC, ckD, ckE]),
+              (sA, sB, sC, sD, sE))
 
         def uid_of(nick):
             conn = sqlite3.connect(os.path.join(tmp, "data", "newyear.db"))
@@ -109,14 +119,14 @@ def main():
             finally:
                 conn.close()
 
-        uidA = uid_of(bA["nickname"])
         uidB = uid_of(bB["nickname"])
         uidC = uid_of(bC["nickname"])
         uidD = uid_of(bD["nickname"])
         s, b, _ = req("GET", "/api/lottery", cookie=ckA)
         check("first-is-admin", s == 200 and b["me"]["isAdmin"] is True, b)
         s, b, _ = req("GET", "/api/lottery", cookie=ckB)
-        check("plain-not-admin", s == 200 and b["me"]["isAdmin"] is False and b["me"]["hasQr"] is False, b)
+        check("plain-not-admin", s == 200 and b["me"]["isAdmin"] is False
+              and b["me"]["hasQr"] is False and b["me"]["spun"] is False, b)
 
         # 上传校验
         s, b, _ = req("POST", "/api/lottery/upload", {"image": "data:image/png;base64,AAAA"})
@@ -154,11 +164,44 @@ def main():
         fD = os.path.join(tmp, "data", "uploads", "alipay_%d.gif" % uidD)
         check("gif-sniff", s == 200 and os.path.isfile(fD), (s, b))
 
-        # 站长鉴权
+        # spin 鉴权与前置
+        s, b, _ = spin(None)
+        check("spin-anon-401", s == 401, (s, b))
+        s, b, _ = spin(ckE)  # 已注册未传码
+        check("spin-no-entry-403", s == 403, (s, b))
+
+        # 每人一次
+        s, b, _ = spin(ckB)
+        amtB = b.get("amount")
+        check("spin-ok", s == 200 and amtB in AMOUNTS, (s, b))
+        s, b, _ = req("GET", "/api/lottery", cookie=ckB)
+        check("me-spun", b["me"]["spun"] is True and b["me"]["amount"] == amtB
+              and b["spinCount"] == 1, b)
+        s, b, _ = spin(ckB)
+        check("respin-409", s == 409, (s, b))
+        s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckB)
+        check("withdraw-after-spin-403", s == 403, (s, b))
+        s, b, _ = upload(ckB, PNG, ip="10.9.2.1")
+        check("upload-after-spin-403", s == 403, (s, b))
+        check("qr-kept-after-spin", os.path.isfile(fB))
+        s, b, _ = spin(ckC)
+        check("second-spin", s == 200 and b.get("amount") in AMOUNTS, (s, b))
+        s, b, _ = spin(ckA)
+        check("admin-spin", s == 200 and b.get("amount") in AMOUNTS, (s, b))
+
+        # 公开结果
+        s, b, _ = req("GET", "/api/lottery")
+        check("public-results", s == 200 and b["spinCount"] == 3 and len(b["results"]) == 3
+              and all(r["amount"] in AMOUNTS for r in b["results"])
+              and "alipay" not in json.dumps(b), (s, b))
+
+        # 站长台账 + 收款码鉴权
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckB)
         check("admin-list-403", s == 403, (s, b))
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
-        check("admin-list-ok", s == 200 and len(b["participants"]) == 4, (s, b))
+        parts = {p["uid"]: p for p in b.get("participants", [])}
+        check("admin-list-ok", s == 200 and len(parts) == 4
+              and parts[uidB]["amount"] == amtB and parts[uidD]["amount"] is None, (s, b))
         s, b, _ = req("GET", "/api/lottery/qr/%d" % uidB)
         check("qr-anon-403", s == 403, (s, b))
         s, b, _ = req("GET", "/api/lottery/qr/%d" % uidB, cookie=ckC)
@@ -168,29 +211,27 @@ def main():
         s, b, _ = req("GET", "/api/lottery/qr/99999", cookie=ckA)
         check("qr-none-404", s == 404, (s, b))
 
-        # 开奖
-        s, b, _ = req("POST", "/api/lottery/draw", {"count": 2}, cookie=ckB)
-        check("draw-403", s == 403, (s, b))
-        s, b, _ = req("POST", "/api/lottery/draw", {"count": 2})
-        check("draw-anon-401", s == 401, (s, b))
+        # 旧 draw 接口已退役
         s, b, _ = req("POST", "/api/lottery/draw", {"count": 2}, cookie=ckA)
-        ws = b.get("winners", [])
-        check("draw-ok", s == 200 and len(ws) == 2 and [w["rank"] for w in ws] == [1, 2]
-              and ws[0]["nickname"] != ws[1]["nickname"], (s, b))
-        s, b, _ = req("POST", "/api/lottery/draw", {"count": 2}, cookie=ckA)
-        check("redraw-409", s == 409, (s, b))
-        s, b, _ = upload(ckD, PNG, ip="10.9.2.1")
-        check("upload-after-draw-403", s == 403, (s, b))
-        s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckB)
-        check("withdraw-after-draw-403", s == 403, (s, b))
-        s, b, _ = req("GET", "/api/lottery")
-        check("public-drawn", s == 200 and b["drawn"] is True and len(b["winners"]) == 2
-              and "alipay" not in json.dumps(b), (s, b))
+        check("draw-retired-404", s == 404, (s, b))
 
         # 前端页
         r = urllib.request.urlopen(BASE + "/lottery", timeout=10)
         html = r.read().decode()
-        check("lottery-page", r.status == 200 and "lottery.js" in html and "切勿上传「付款码」" in html)
+        check("lottery-page", r.status == 200 and "wheelCanvas" in html
+              and "切勿上传「付款码」" in html and "prizeTable" in html)
+
+        # 概率分布（直接调纯函数 2 万次，±2% 容差）
+        sys.path.insert(0, tmp)
+        import server as srv
+        n = 20000
+        freq = {}
+        for _ in range(n):
+            a = srv.pick_prize()
+            freq[a] = freq.get(a, 0) + 1
+        expect = {100: 0.05, 50: 0.10, 20: 0.25, 10: 0.30, 5: 0.30}
+        ok = set(freq) == AMOUNTS and all(abs(freq[a] / n - p) < 0.02 for a, p in expect.items())
+        check("distribution-20k", ok, {a: round(freq.get(a, 0) / n, 4) for a in expect})
     finally:
         if proc:
             proc.terminate()

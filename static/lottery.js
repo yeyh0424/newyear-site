@@ -1,8 +1,9 @@
-/* 新年祝福 — 跨年抽奖（收款码上传报名 + 站长开奖） */
+/* 新年祝福 — 跨年幸运转盘（收款码报名 + 服务端加权抽奖，每人一次） */
 (function () {
   "use strict";
   const $ = id => document.getElementById(id);
   const statusEl = $("lotteryStatus");
+  const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function toast(msg, ms) {
     const t = $("toast");
@@ -20,33 +21,191 @@
       });
   }
 
+  /* ---- 转盘布局：20 格与概率一一对应（100×1 / 50×2 / 20×5 / 10×6 / 5×6） ---- */
+  const SLOTS = [100, 10, 5, 20, 10, 5, 50, 10, 5, 20, 10, 5, 20, 10, 5, 50, 20, 10, 5, 20];
+  const N = SLOTS.length;
+  const SEG = Math.PI * 2 / N;
+  const canvas = $("wheelCanvas");
+  const ctx = canvas.getContext("2d");
+  const SIZE = 640, C = SIZE / 2;
+  const R_FACE = 268, R_RIM = 302;
+  let rotation = 0;           // 弧度，顺时针
+  let spinning = false;
+  let bulbPhase = 0;
+
+  const FACE = {
+    100: { bg: "#f7c948", fg: "#8f1d22", tag: "👑" },
+    50: { bg: "#e8b64c", fg: "#7e181d", tag: "" },
+    20: { bg: "#b3242a", fg: "#ffe9b8", tag: "" },
+    10: { bg: "#f7e7c3", fg: "#a0342c", tag: "" },
+    5: { bg: "#9a2228", fg: "#f3d9a0", tag: "" },
+  };
+
+  /* 面盘预绘到离屏 canvas，旋转帧只 drawImage，省重绘 */
+  const face = document.createElement("canvas");
+  face.width = face.height = SIZE;
+  (function paintFace() {
+    const f = face.getContext("2d");
+    f.translate(C, C);
+    for (let i = 0; i < N; i++) {
+      const a0 = -Math.PI / 2 + i * SEG;   // 0 号格从正上方开始
+      const st = FACE[SLOTS[i]];
+      f.beginPath();
+      f.moveTo(0, 0);
+      f.arc(0, 0, R_FACE, a0, a0 + SEG);
+      f.closePath();
+      f.fillStyle = st.bg;
+      f.fill();
+      f.strokeStyle = "rgba(126,24,29,.55)";
+      f.lineWidth = 2;
+      f.stroke();
+      // 金额文字沿半径方向
+      f.save();
+      f.rotate(a0 + SEG / 2);
+      f.textAlign = "center";
+      f.textBaseline = "middle";
+      f.fillStyle = st.fg;
+      f.font = "bold 44px 'Microsoft JhengHei',sans-serif";
+      f.fillText("¥" + SLOTS[i], R_FACE * 0.66, 0);
+      if (st.tag) {
+        f.font = "30px 'Segoe UI Emoji',sans-serif";
+        f.fillText(st.tag, R_FACE * 0.9, 0);
+      }
+      f.restore();
+    }
+    // 中心底盘
+    f.beginPath();
+    f.arc(0, 0, 74, 0, Math.PI * 2);
+    f.fillStyle = "#7e181d";
+    f.fill();
+    f.lineWidth = 5;
+    f.strokeStyle = "#f7c948";
+    f.stroke();
+  })();
+
+  function draw() {
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.save();
+    ctx.translate(C, C);
+    // 金色外圈
+    ctx.beginPath();
+    ctx.arc(0, 0, R_RIM, 0, Math.PI * 2);
+    const rim = ctx.createRadialGradient(0, -60, 120, 0, 0, R_RIM);
+    rim.addColorStop(0, "#f9d976");
+    rim.addColorStop(0.8, "#d9a93c");
+    rim.addColorStop(1, "#a8781c");
+    ctx.fillStyle = rim;
+    ctx.fill();
+    // 面盘（随 rotation 旋转）
+    ctx.save();
+    ctx.rotate(rotation);
+    ctx.drawImage(face, -C, -C);
+    ctx.restore();
+    // 圈上 20 颗灯泡（不随盘转，交替闪烁）
+    for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + (i + 0.5) * SEG;
+      const x = Math.cos(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
+      const y = Math.sin(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
+      const lit = (i + bulbPhase) % 2 === 0;
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = lit ? "#fff6d8" : "#b8860b";
+      ctx.fill();
+      if (lit) {
+        ctx.beginPath();
+        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,246,216,.28)";
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /* 灯泡慢闪（reduce 时静帧） */
+  if (!REDUCED) {
+    setInterval(() => { bulbPhase ^= 1; if (!spinning) draw(); }, 700);
+  }
+  draw();
+
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+  /* 服务端定金额 → 在同额格中随机挑一格落针 */
+  function spinTo(amount, done) {
+    const candidates = [];
+    for (let i = 0; i < N; i++) if (SLOTS[i] === amount) candidates.push(i);
+    const slot = candidates[Math.floor(Math.random() * candidates.length)];
+    // 格中心角（自正上方顺时针）；落针须满足 (中心 + rotation) ≡ 0 (mod 2π)
+    const center = (slot + 0.5) * SEG;
+    const jitter = (Math.random() - 0.5) * SEG * 0.6;
+    const turns = 6 + Math.floor(Math.random() * 2);
+    const start = rotation;
+    let target = turns * Math.PI * 2 - center + jitter;
+    while (target < start + Math.PI * 2 * 4) target += Math.PI * 2;
+    if (REDUCED) {
+      rotation = target % (Math.PI * 2);
+      draw();
+      done();
+      return;
+    }
+    const DUR = 4600;
+    const t0 = performance.now();
+    spinning = true;
+    (function frame(now) {
+      const t = Math.min(1, (now - t0) / DUR);
+      rotation = start + (target - start) * easeOutCubic(t);
+      bulbPhase = Math.floor(now / 120) % 2;
+      draw();
+      if (t < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        spinning = false;
+        rotation = target % (Math.PI * 2);
+        draw();
+        done();
+      }
+    })(t0);
+  }
+
   let state = null;
 
   function render() {
     const me = state.me;
-    statusEl.textContent = state.drawn
-      ? "已开奖 · 共 " + state.entryCount + " 人报名"
-      : "已有 " + state.entryCount + " 人报名 · 等待站长开奖";
+    statusEl.textContent = "已有 " + state.entryCount + " 人报名 · " + state.spinCount + " 人已抽中奖金";
     $("loginHint").hidden = !!me;
-    $("uploadBox").hidden = !me || me.entered || state.drawn;
-    $("enteredBox").hidden = !me || !me.entered || state.drawn;
-    $("winnersBox").hidden = !state.drawn;
+    $("uploadBox").hidden = !me || me.entered;
+    $("wheelBox").hidden = !me || !me.entered || me.spun;
+    $("myPrizeBox").hidden = !me || !me.spun;
     $("adminBox").hidden = !me || !me.isAdmin;
-    if (state.drawn) {
-      $("myWin").hidden = !(me && me.won);
-      const list = $("winnerList");
-      list.textContent = "";
-      for (const w of state.winners) {
-        const li = document.createElement("li");
-        li.textContent = w.nickname + (me && me.won && w.nickname === state.myNickname ? "（你）" : "");
-        if (me && me.won && w.nickname === state.myNickname) li.className = "me";
-        list.appendChild(li);
+    if (me && me.spun) $("myAmount").textContent = "¥" + me.amount;
+    // 概率公示表
+    const tb = $("prizeTable").querySelector("tbody");
+    tb.textContent = "";
+    for (const p of state.prizes) {
+      const tr = document.createElement("tr");
+      const slots = SLOTS.filter(s => s === p.amount).length;
+      for (const txt of ["¥" + p.amount, Math.round(p.prob * 100) + "%", slots + " / 20 格"]) {
+        const td = document.createElement("td");
+        td.textContent = txt;
+        tr.appendChild(td);
       }
+      if (p.amount === 100) tr.className = "prize-top";
+      tb.appendChild(tr);
     }
-    if (me && me.isAdmin) {
-      $("drawRow").hidden = state.drawn;
-      loadAdmin();
+    // 最新中奖
+    $("resultsBox").hidden = !state.results.length;
+    const ul = $("resultList");
+    ul.textContent = "";
+    for (const r of state.results.slice(0, 20)) {
+      const li = document.createElement("li");
+      const nick = document.createElement("span");
+      nick.textContent = r.nickname;
+      const amt = document.createElement("b");
+      amt.textContent = "¥" + r.amount;
+      li.appendChild(nick);
+      li.appendChild(amt);
+      ul.appendChild(li);
     }
+    if (me && me.isAdmin) loadAdmin();
   }
 
   function loadAdmin() {
@@ -67,10 +226,14 @@
           const info = document.createElement("div");
           info.className = "lp-info";
           const nick = document.createElement("b");
-          nick.textContent = p.nickname + (p.rank ? " 🏆第" + p.rank + "名" : "");
+          nick.textContent = p.nickname;
+          const badge = document.createElement("span");
+          badge.className = "lp-amount" + (p.amount ? "" : " lp-pending");
+          badge.textContent = p.amount ? "应付 ¥" + p.amount : "未抽奖";
           const at = document.createElement("span");
           at.textContent = "上传于 " + (p.uploadedAt || "").slice(0, 16).replace("T", " ");
           info.appendChild(nick);
+          info.appendChild(badge);
           info.appendChild(at);
           const img = document.createElement("img");
           img.src = "/api/lottery/qr/" + p.uid;
@@ -87,14 +250,7 @@
 
   function load() {
     api("/api/lottery")
-      .then(j => {
-        state = j;
-        // 中奖名单标注「你」需要自己的昵称
-        if (j.me && j.me.won) {
-          return api("/api/auth/me").then(m => { state.myNickname = m.nickname; render(); });
-        }
-        render();
-      })
+      .then(j => { state = j; render(); })
       .catch(err => { statusEl.textContent = err.message; });
   }
 
@@ -124,7 +280,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: dataUrl }),
     })
-      .then(() => { toast("报名成功！开奖后公布名单 🎁", 3200); load(); })
+      .then(() => { toast("报名成功！转盘已解锁 🎡", 3200); load(); })
       .catch(err => toast(err.message, 3600))
       .finally(() => { $("uploadBtn").disabled = false; });
   });
@@ -136,19 +292,33 @@
       .catch(err => toast(err.message, 3200));
   });
 
-  $("drawBtn").addEventListener("click", () => {
-    const count = parseInt($("drawCount").value, 10) || 1;
-    if (!confirm("确定开出 " + count + " 名中奖者？开奖后不可重抽、报名截止。")) return;
-    $("drawBtn").disabled = true;
-    api("/api/lottery/draw", {
+  $("spinBtn").addEventListener("click", () => {
+    if (spinning) return;
+    if (!confirm("每人只能抽一次，转完即定格。开始抽奖？")) return;
+    $("spinBtn").disabled = true;
+    $("spinBtn").textContent = "…";
+    // 先向服务端要结果（防篡改），再播转盘动画落到对应格
+    api("/api/lottery/spin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ count }),
+      body: "{}",
     })
-      .then(j => { toast("已开奖：" + j.winners.map(w => w.nickname).join("、"), 5000); load(); })
-      .catch(err => toast(err.message, 3600))
-      .finally(() => { $("drawBtn").disabled = false; });
+      .then(j => {
+        spinTo(j.amount, () => {
+          $("prizeBig").textContent = "¥" + j.amount;
+          $("prizeOverlay").hidden = false;
+          load();
+        });
+      })
+      .catch(err => {
+        toast(err.message, 3600);
+        $("spinBtn").disabled = false;
+        $("spinBtn").textContent = "抽奖";
+        load();
+      });
   });
+
+  $("prizeClose").addEventListener("click", () => { $("prizeOverlay").hidden = true; });
 
   load();
 })();

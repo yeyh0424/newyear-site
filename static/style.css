@@ -535,9 +535,9 @@ body.loading #ownerName2, body.loading #treeId {
   color: #7a5a4d; text-decoration: underline; text-underline-offset: 4px;
 }
 
-/* 跨年抽奖页（hidden 必须压过 display，防加载即叠现） */
-.lottery-card { max-width: 440px; }
-.lottery-preview[hidden], .lottery-draw-row[hidden] { display: none; }
+/* 跨年幸运转盘页（hidden 必须压过 display，防加载即叠现） */
+.lottery-card { max-width: 460px; }
+.lottery-preview[hidden] { display: none; }
 .lottery-status {
   margin-top: 12px; padding: 8px 14px; border-radius: 10px;
   background: rgba(179, 36, 42, .08); border: 1px dashed rgba(179, 36, 42, .35);
@@ -554,18 +554,98 @@ body.loading #ownerName2, body.loading #treeId {
   border-radius: 12px; border: 2px solid #d9a93c; box-shadow: 0 4px 14px rgba(0,0,0,.2);
 }
 .lottery-go { display: block; text-decoration: none; text-align: center; }
-.lottery-entered { margin-top: 14px; font-size: 15px; color: #2a7a3a; }
 .lottery-h2 { font-size: 18px; margin-top: 18px; }
-.lottery-mewin {
-  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
-  background: linear-gradient(135deg, #fff3d6, #ffe9a8); border: 1px solid #d9a93c;
-  font-size: 14px; color: #7a2a1a;
+
+/* 转盘 */
+.wheel-wrap {
+  position: relative; width: min(340px, 82vw); margin: 16px auto 0;
+  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, .35));
 }
-.lottery-winners { margin: 10px auto 0; max-width: 260px; text-align: left; font-size: 16px; line-height: 2; color: #4a2c1a; }
-.lottery-winners li.me { color: #b3242a; font-weight: 700; }
-.lottery-draw-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 10px; }
-.lottery-draw-row .field { flex: 1; margin-top: 0; text-align: left; }
-.lottery-draw-btn { flex: 0 0 auto; padding: 10px 22px; font-size: 16px; }
+#wheelCanvas { display: block; width: 100%; height: auto; }
+.wheel-pointer {
+  position: absolute; top: -6px; left: 50%; translate: -50% 0; z-index: 2;
+  width: 0; height: 0;
+  border-left: 13px solid transparent; border-right: 13px solid transparent;
+  border-top: 30px solid #f7c948;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .4));
+}
+.wheel-pointer::after {
+  content: ""; position: absolute; left: -7px; top: -26px;
+  border-left: 7px solid transparent; border-right: 7px solid transparent;
+  border-top: 17px solid #b3242a;
+}
+.wheel-hub {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 2;
+  width: 25%; aspect-ratio: 1; border-radius: 50%;
+  border: 3px solid #f7c948; cursor: pointer;
+  background: radial-gradient(circle at 34% 30%, #e05a4e, #b3242a 62%, #7e181d);
+  color: #ffe9b8; font-size: clamp(16px, 4.6vw, 21px); font-weight: 700;
+  font-family: inherit; letter-spacing: 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .4), inset 0 2px 6px rgba(255, 255, 255, .25);
+  transition: scale .15s ease;
+}
+.wheel-hub:hover:not(:disabled) { scale: 1.06; }
+.wheel-hub:disabled { cursor: wait; opacity: .8; }
+.wheel-hint { margin-top: 12px; font-size: 13px; color: #9a7a6d; }
+
+/* 我的奖金 */
+.prize-mine {
+  margin-top: 14px; padding: 16px 14px; border-radius: 14px;
+  background: linear-gradient(135deg, #fff3d6, #ffe9a8); border: 1px solid #d9a93c;
+  display: flex; flex-direction: column; gap: 6px; align-items: center;
+}
+.prize-mine-label { font-size: 14px; color: #7a2a1a; }
+.prize-mine-amount {
+  font-size: 44px; font-weight: 800; color: #b3242a;
+  text-shadow: 0 2px 0 rgba(255, 255, 255, .6);
+}
+.prize-mine-note { font-size: 12.5px; line-height: 1.7; color: #7a4a10; }
+
+/* 概率公示表 */
+.prize-table {
+  margin: 10px auto 0; width: 100%; max-width: 320px;
+  border-collapse: collapse; font-size: 14px; color: #4a2c1a;
+}
+.prize-table th, .prize-table td {
+  padding: 6px 8px; border-bottom: 1px solid rgba(184, 134, 11, .25); text-align: center;
+}
+.prize-table th { color: #7a2a1a; font-size: 13px; }
+.prize-table tr.prize-top td { color: #b3242a; font-weight: 700; background: rgba(247, 201, 72, .18); }
+
+/* 最新中奖 */
+.lottery-results {
+  margin: 10px auto 0; max-width: 300px; list-style: none; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.lottery-results li {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 12px; border-radius: 8px; background: rgba(179, 36, 42, .06);
+  font-size: 14px; color: #4a2c1a;
+}
+.lottery-results li b { color: #b3242a; }
+
+/* 中奖弹窗 */
+.prize-modal { position: relative; overflow: hidden; }
+.prize-big {
+  font-size: 56px; font-weight: 800; color: #b3242a; margin: 8px 0 4px;
+  text-shadow: 0 2px 0 rgba(255, 255, 255, .6), 0 6px 18px rgba(179, 36, 42, .25);
+  animation: prize-pop .6s cubic-bezier(.2, 1.6, .4, 1);
+}
+@keyframes prize-pop { 0% { scale: .3; opacity: 0; } 100% { scale: 1; opacity: 1; } }
+.prize-burst { position: absolute; inset: 0; pointer-events: none; }
+.prize-burst::before, .prize-burst::after {
+  content: "🪙"; position: absolute; font-size: 22px; opacity: 0;
+  animation: coin-fly 1.3s ease-out .15s forwards;
+}
+.prize-burst::before { left: 18%; top: 62%; --cx: -34px; --cy: -120px; }
+.prize-burst::after { right: 18%; top: 62%; --cx: 34px; --cy: -140px; animation-delay: .3s; }
+@keyframes coin-fly {
+  0% { translate: 0 0; opacity: 0; }
+  20% { opacity: 1; }
+  100% { translate: var(--cx) var(--cy); opacity: 0; }
+}
+
+/* 站长台账 */
 .lottery-participants { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; }
 .lottery-participant {
   display: flex; align-items: center; gap: 12px; text-align: left;
@@ -574,6 +654,12 @@ body.loading #ownerName2, body.loading #treeId {
 .lottery-participant .lp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .lottery-participant .lp-info b { font-size: 15px; color: var(--red); }
 .lottery-participant .lp-info span { font-size: 12px; color: #9a7a6d; }
+.lottery-participant .lp-amount {
+  align-self: flex-start; padding: 2px 8px; border-radius: 6px;
+  background: linear-gradient(135deg, #fff3d6, #ffe9a8); border: 1px solid #d9a93c;
+  font-size: 12.5px; font-weight: 700; color: #b3242a;
+}
+.lottery-participant .lp-pending { background: #f2ece0; border-color: #d8cdb4; color: #9a7a6d; font-weight: 400; }
 .lottery-participant img {
   width: 84px; height: 84px; object-fit: contain; cursor: zoom-in;
   border-radius: 8px; border: 1px solid #d9c9a3; background: #fff;
