@@ -228,8 +228,9 @@
           const nick = document.createElement("b");
           nick.textContent = p.nickname;
           const badge = document.createElement("span");
-          badge.className = "lp-amount" + (p.amount ? "" : " lp-pending");
-          badge.textContent = p.amount ? "应付 ¥" + p.amount : "未抽奖";
+          badge.className = p.paidAt ? "lp-paid" : ("lp-amount" + (p.amount ? "" : " lp-pending"));
+          badge.textContent = p.paidAt ? "✅ 已返款 ¥" + p.amount
+            : (p.amount ? "应付 ¥" + p.amount : "未抽奖");
           const at = document.createElement("span");
           at.textContent = "上传于 " + (p.uploadedAt || "").slice(0, 16).replace("T", " ");
           info.appendChild(nick);

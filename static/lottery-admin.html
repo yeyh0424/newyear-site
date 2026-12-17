@@ -19,8 +19,8 @@
     <section class="la-stats" id="laStats">
       <div class="la-stat"><b id="statEntry">-</b><span>报名人数</span></div>
       <div class="la-stat"><b id="statSpun">-</b><span>已抽奖</span></div>
-      <div class="la-stat la-stat-gold"><b id="statTotal">-</b><span>应付总额</span></div>
-      <div class="la-stat"><b id="statPending">-</b><span>未抽奖</span></div>
+      <div class="la-stat la-stat-paid"><b id="statPaid">-</b><span>已返款</span></div>
+      <div class="la-stat la-stat-gold"><b id="statUnpaid">-</b><span>待返款金额</span></div>
     </section>
 
     <section class="la-toolbar">
@@ -28,6 +28,8 @@
         <button type="button" class="picked" data-filter="all">全部</button>
         <button type="button" data-filter="spun">已抽奖</button>
         <button type="button" data-filter="pending">未抽奖</button>
+        <button type="button" data-filter="unpaid">待返款</button>
+        <button type="button" data-filter="paid">已返款</button>
       </div>
       <input type="search" id="laSearch" class="la-search" placeholder="搜索昵称…" aria-label="搜索昵称">
     </section>
@@ -46,9 +48,9 @@
     <p id="laEmpty" class="create-note" hidden>没有符合条件的报名者。</p>
 
     <section class="la-breakdown" id="laBreakdown" hidden>
-      <h2 class="lottery-h2">💰 奖金分布（应付）</h2>
+      <h2 class="lottery-h2">💰 奖金分布（返款台账）</h2>
       <table class="prize-table" id="laBreakTable">
-        <thead><tr><th>奖金</th><th>人数</th><th>小计</th></tr></thead>
+        <thead><tr><th>奖金</th><th>人数</th><th>小计</th><th>已返款</th></tr></thead>
         <tbody></tbody>
       </table>
     </section>

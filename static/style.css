@@ -660,6 +660,11 @@ body.loading #ownerName2, body.loading #treeId {
   font-size: 12.5px; font-weight: 700; color: #b3242a;
 }
 .lottery-participant .lp-pending { background: #f2ece0; border-color: #d8cdb4; color: #9a7a6d; font-weight: 400; }
+.lottery-participant .lp-paid {
+  align-self: flex-start; padding: 2px 8px; border-radius: 6px;
+  background: linear-gradient(135deg, #e8f4e2, #d8eccf); border: 1px solid #7fae72;
+  font-size: 12.5px; font-weight: 700; color: #2e6b34;
+}
 .lottery-participant img {
   width: 84px; height: 84px; object-fit: contain; cursor: zoom-in;
   border-radius: 8px; border: 1px solid #d9c9a3; background: #fff;
@@ -682,6 +687,10 @@ body.loading #ownerName2, body.loading #treeId {
   background: linear-gradient(135deg, #fff3d6, #ffe9a8); border-color: #d9a93c;
 }
 .la-stat-gold b { color: #7a2a1a; }
+.la-stat-paid {
+  background: linear-gradient(135deg, #e8f4e2, #d8eccf); border-color: #7fae72;
+}
+.la-stat-paid b { color: #2e6b34; }
 .la-toolbar {
   display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap;
 }
@@ -714,6 +723,7 @@ body.loading #ownerName2, body.loading #treeId {
 }
 .la-item:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(90, 20, 10, .18); }
 .la-item-spun { border-color: #d9a93c; background: linear-gradient(180deg, #fffdf5, #fff6dd); }
+.la-item-paid { border-color: #7fae72; background: linear-gradient(180deg, #f8fbf5, #edf5e7); }
 .la-qr {
   width: 128px; height: 128px; object-fit: contain; cursor: zoom-in;
   border-radius: 10px; border: 1px solid #d9c9a3; background: #fff;
@@ -732,6 +742,20 @@ body.loading #ownerName2, body.loading #treeId {
   font-size: 13px; font-weight: 700; color: #b3242a;
 }
 .la-item .lp-pending { background: #f2ece0; border-color: #d8cdb4; color: #9a7a6d; font-weight: 400; }
+.la-item .lp-paid {
+  padding: 2px 10px; border-radius: 6px;
+  background: linear-gradient(135deg, #e8f4e2, #d8eccf); border: 1px solid #7fae72;
+  font-size: 13px; font-weight: 700; color: #2e6b34;
+}
+.la-pay-btn {
+  margin-top: 2px; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+  font-family: inherit; font-size: 13px;
+  border: 1px solid #d9a93c; background: linear-gradient(135deg, #fff3d6, #ffe9a8); color: #7a2a1a;
+}
+.la-pay-btn:hover:not(:disabled) { background: linear-gradient(135deg, #ffe9a8, #f7d97c); }
+.la-pay-btn:disabled { opacity: .6; cursor: wait; }
+.la-pay-undo { border-color: #b3a482; background: none; color: #7a5a4d; }
+.la-pay-undo:hover:not(:disabled) { background: rgba(179, 36, 42, .08); }
 .la-meta { font-size: 11.5px; color: #9a7a6d; line-height: 1.6; }
 .la-breakdown { margin-top: 16px; }
 .la-total-row td { font-weight: 700; color: #7a2a1a; border-top: 2px solid rgba(184, 134, 11, .45); }

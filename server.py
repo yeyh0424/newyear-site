@@ -352,6 +352,10 @@ def init_db():
                          ("is_admin", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:
                 conn.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, ddl))
+        # 旧库迁移：lottery_spins 补返款标记列（NULL=待返款）
+        spin_cols = {r["name"] for r in conn.execute("PRAGMA table_info(lottery_spins)")}
+        if "paid_at" not in spin_cols:
+            conn.execute("ALTER TABLE lottery_spins ADD COLUMN paid_at TEXT")
         # 首个注册帐号 = 站长（仅在尚无站长时种子一次）
         conn.execute(
             "UPDATE users SET is_admin=1 WHERE id=(SELECT MIN(id) FROM users)"
@@ -684,17 +688,31 @@ def lottery_admin_list(uid):
         if not _is_site_admin(conn, uid):
             return None, "仅站长可查看报名名单", 403
         rows = conn.execute(
-            "SELECT e.user_id,u.nickname,u.alipay_at,s.amount,s.spun_at FROM lottery_entries e"
+            "SELECT e.user_id,u.nickname,u.alipay_at,s.amount,s.spun_at,s.paid_at FROM lottery_entries e"
             " JOIN users u ON u.id=e.user_id"
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
     return {
         "participants": [
             {"uid": r["user_id"], "nickname": r["nickname"],
-             "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"]}
+             "uploadedAt": r["alipay_at"], "amount": r["amount"], "spunAt": r["spun_at"],
+             "paidAt": r["paid_at"]}
             for r in rows
         ],
     }, None, 200
+
+
+def lottery_set_paid(uid, target_uid, paid):
+    """站长标记/撤销返款（台账操作，可反复纠错）；须已有抽奖记录才有奖金可返。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可标记返款", 403
+        row = conn.execute("SELECT amount FROM lottery_spins WHERE user_id=?", (target_uid,)).fetchone()
+        if not row:
+            return None, "该用户尚未抽奖，无奖金可返", 400
+        paid_at = datetime.now(BJT).isoformat() if paid else None
+        conn.execute("UPDATE lottery_spins SET paid_at=? WHERE user_id=?", (paid_at, target_uid))
+    return {"ok": True, "uid": target_uid, "paidAt": paid_at}, None, 200
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -923,8 +941,9 @@ class Handler(BaseHTTPRequestHandler):
         m_logout = path == "/api/auth/logout"
         m_upload = path == "/api/lottery/upload"
         m_spin = path == "/api/lottery/spin"
+        m_paid = path == "/api/lottery/paid"
         if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
-                or m_upload or m_spin):
+                or m_upload or m_spin or m_paid):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
@@ -1031,6 +1050,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(401, {"error": "未登入"})
                 return
             data, err, code = lottery_spin(uid)
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_paid:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            try:
+                target = int(payload.get("uid"))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "uid 无效"})
+                return
+            data, err, code = lottery_set_paid(uid, target, bool(payload.get("paid")))
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:

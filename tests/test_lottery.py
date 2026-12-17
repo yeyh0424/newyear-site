@@ -247,12 +247,34 @@ def main():
         check("admin-page-peer-302", s == 302 and h.get("Location") == "/lottery", (s, h.get("Location")))
         s, body, h = page("/lottery/admin", cookie=ckA)
         check("admin-page-ok", s == 200 and "laGrid" in body and "laStats" in body
-              and "应付总额" in body and "lottery-admin.js" in body
+              and "待返款金额" in body and "已返款" in body and "lottery-admin.js" in body
               and "noindex" in body and "__V__" not in body, s)
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
-              and "/api/lottery/qr/" in js, s)
+              and "/api/lottery/qr/" in js and "markPaid" in js, s)
+
+        # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
+        def paid(cookie, target, flag=True):
+            return req("POST", "/api/lottery/paid", {"uid": target, "paid": flag}, cookie=cookie)
+
+        s, b, _ = paid(None, uidB)
+        check("paid-anon-401", s == 401, (s, b))
+        s, b, _ = paid(ckB, uidB)
+        check("paid-peer-403", s == 403, (s, b))
+        s, b, _ = paid(ckA, uidD)  # D 未抽奖
+        check("paid-no-spin-400", s == 400, (s, b))
+        s, b, _ = paid(ckA, 99999)
+        check("paid-none-400", s == 400, (s, b))
+        s, b, _ = paid(ckA, uidB)
+        check("paid-ok", s == 200 and b.get("paidAt"), (s, b))
+        s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        parts = {p["uid"]: p for p in b.get("participants", [])}
+        check("paid-in-ledger", bool(parts[uidB]["paidAt"]) and parts[uidC]["paidAt"] is None, b)
+        s, b, _ = req("GET", "/api/lottery")
+        check("paid-not-public", "paid" not in json.dumps(b), b)
+        s, b, _ = paid(ckA, uidB, False)
+        check("unpaid-ok", s == 200 and b.get("paidAt") is None, (s, b))
 
         # 一键清场脚本（仅在临时实例内跑，绝不触碰生产）
         shutil.copy(os.path.join(ROOT, "reset_lottery.py"), tmp)
