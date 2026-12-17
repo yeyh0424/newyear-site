@@ -126,7 +126,7 @@
   });
   $("budClear").addEventListener("click", () => { $("budLimit").value = ""; saveBudget(null); });
 
-  /* ---- 活动开关 + 开始/截止时间（服务端拦截，这里只是站长遥控器） ---- */
+  /* ---- 暂停开关 + 报名开始/截止时间（服务端拦截报名；抽奖只受暂停限制） ---- */
   /* 时间输入 = 日期 + 24 小时制时/分下拉（datetime-local 会跟随系统显示上午/下午，弃用） */
   function fillTimeSelects() {
     for (const id of ["startHour", "deadlineHour"]) {
@@ -166,8 +166,8 @@
     const closedByTime = controls.deadline && Date.now() >= Date.parse(controls.deadline);
     const st = $("ctrlState");
     st.textContent = controls.paused ? "⏸ 已暂停"
-      : notYet ? "🕐 未开始（" + controls.startAt.slice(0, 16).replace("T", " ") + "）"
-      : closedByTime ? "⏰ 已截止" : "🟢 进行中";
+      : notYet ? "🕐 报名未开始（" + controls.startAt.slice(0, 16).replace("T", " ") + "）"
+      : closedByTime ? "⏰ 报名已截止（抽奖仍开放）" : "🟢 进行中";
     st.className = "la-ctrl-state " + (controls.paused || notYet || closedByTime ? "la-ctrl-off" : "la-ctrl-on");
     setTime("startInput", "startHour", "startMin", controls.startAt);
     setTime("deadlineInput", "deadlineHour", "deadlineMin", controls.deadline);
@@ -190,12 +190,12 @@
   });
   $("startSave").addEventListener("click", () => {
     const v = getTime("startInput", "startHour", "startMin");
-    if (!v) { toast("请先选择开始日期（或点「立即开放」）"); return; }
-    saveControls(controls.paused, curDeadline(), v, "🕐 活动开始时间已设为 " + v.replace("T", " "));
+    if (!v) { toast("请先选择报名开始日期（或点「立即开放」）"); return; }
+    saveControls(controls.paused, curDeadline(), v, "🕐 报名开始时间已设为 " + v.replace("T", " "));
   });
   $("startClear").addEventListener("click", () => {
     setTime("startInput", "startHour", "startMin", null);
-    saveControls(controls.paused, curDeadline(), null, "已立即开放（清除开始时间）");
+    saveControls(controls.paused, curDeadline(), null, "已立即开放报名（清除开始时间）");
   });
   $("deadlineSave").addEventListener("click", () => {
     const v = getTime("deadlineInput", "deadlineHour", "deadlineMin");

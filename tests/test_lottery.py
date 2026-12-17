@@ -279,7 +279,7 @@ def main():
               and "wheelVisible" in js and "wt-dot" in js and "paidAt" in js
               and "站长已返款" in js and "30000" in js, s)
         check("lottery-page-round6", "lotteryNotice" in html)
-        check("lottery-js-round6", s == 200 and "activityClosed" in js
+        check("lottery-js-round6", s == 200 and "signupClosed" in js and "spinBlocked" in js
               and "lotteryNotice" in js and "已暂停" in js and "已截止" in js
               and "报名截止" in js and "notStarted" in js and "尚未开始" in js
               and "startAt" in js, s)
@@ -394,21 +394,26 @@ def main():
         check("controls-clear-ok", s == 200 and b.get("paused") is False
               and b.get("deadline") is None, (s, b))
 
-        # 控制④：活动开始时间（未到点锁，到点自动开放；开始须早于截止）
+        # 控制④＋窗口分离①：报名开始/截止只管报名；抽奖不受报名窗口限制（仅暂停可停）
+        s, b, _ = upload(ckE, PNG, ip="10.9.4.1")  # E 在窗口开放时报名（第 5 人）
+        check("signup-e-join", s == 200 and b["entryCount"] == 5, (s, b))
         s, b, _ = setctl(ckA, False, None, "2027-06-01T00:00")
         check("controls-start-ok", s == 200 and (b.get("startAt") or "").startswith("2027-06-01T00:00"), (s, b))
         s, b, _ = req("GET", "/api/lottery")
         check("start-public", (b.get("startAt") or "").startswith("2027-06-01T00:00"), b)
-        s, b, _ = upload(ckE, PNG, ip="10.9.3.3")
+        s, b, _ = upload(ckE, PNG, ip="10.9.4.2")
         check("start-upload-403", s == 403 and "尚未开始" in b.get("error", ""), (s, b))
-        s, b, _ = spin(ckE)  # 未开始拦截先于「须先报名」
-        check("start-spin-403", s == 403 and "尚未开始" in b.get("error", ""), (s, b))
+        s, b, _ = spin(ckE)  # 报名未开始，但已报名者抽奖不受影响
+        check("start-spin-open", s == 200 and b.get("amount") in AMOUNTS, (s, b))
         s, b, _ = setctl(ckA, False, "2027-01-01T00:00", "2027-06-01T00:00")
         check("start-after-deadline-400", s == 400, (s, b))
-        s, b, _ = setctl(ckA, False, None, "2020-01-01T00:00")  # 过去开始 → 开放
-        s, b, _ = spin(ckE)
-        check("past-start-open", s == 403 and "报名" in b.get("error", "")
+        s, b, _ = setctl(ckA, False, None, "2020-01-01T00:00")  # 过去开始 → 报名开放
+        s, b, _ = upload(ckE, PNG, ip="10.9.4.3")
+        check("past-start-open", s == 403 and "锁定" in b.get("error", "")
               and "尚未开始" not in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, "2020-01-01T00:00", None)  # 报名已截止
+        s, b, _ = spin(ckD)  # D 已抽 → 409 而非窗口拦截，证明抽奖不随报名截止
+        check("deadline-spin-open", s == 409 and "一次" in b.get("error", ""), (s, b))
         s, b, _ = setctl(ckA, False, None, None)
         check("start-clear-ok", s == 200 and b.get("startAt") is None, (s, b))
 
@@ -444,10 +449,10 @@ def main():
         backups = os.listdir(os.path.join(tmp, "data", "backups"))
         if len(backups) == 1:
             bdir = os.path.join(tmp, "data", "backups", backups[0])
-            ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 4
+            ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 5
             with open(os.path.join(bdir, "snapshot.json"), encoding="utf-8") as f:
                 snap = json.load(f)
-            ok_snap = len(snap["entries"]) == 4 and len(snap["spins"]) == 4
+            ok_snap = len(snap["entries"]) == 5 and len(snap["spins"]) == 5
         check("reset-backup", ok_arc and ok_snap, backups)
         s, b, _ = req("GET", "/api/lottery")
         check("reset-state-zero", s == 200 and b["entryCount"] == 0

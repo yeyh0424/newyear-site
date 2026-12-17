@@ -607,20 +607,22 @@ def pick_prize():
 
 
 def _lottery_controls(conn):
-    """活动开关/开始/截止（lottery_meta）；返回 (controls dict, 拦截原因|None)。"""
+    """活动开关 + 报名窗口（lottery_meta）；返回 (controls dict, 报名拦截原因|None, 抽奖拦截原因|None)。
+    start_at/deadline 只管报名（上传收款码）；抽奖暂不受时间窗限制，仅暂停开关可停。"""
     meta = {r["k"]: r["v"] for r in conn.execute(
         "SELECT k,v FROM lottery_meta WHERE k IN ('paused','deadline','start_at')")}
     ctrl = {"paused": meta.get("paused") == "1",
             "startAt": meta.get("start_at"), "deadline": meta.get("deadline")}
     now = datetime.now(BJT)
-    reason = None
+    signup = None
     if ctrl["paused"]:
-        reason = "活动已暂停，请稍后再来"
+        signup = "活动已暂停，请稍后再来"
     elif ctrl["startAt"] and now < datetime.fromisoformat(ctrl["startAt"]):
-        reason = "活动尚未开始，敬请期待"
+        signup = "报名尚未开始，敬请期待"
     elif ctrl["deadline"] and now >= datetime.fromisoformat(ctrl["deadline"]):
-        reason = "报名与抽奖已截止"
-    return ctrl, reason
+        signup = "报名已截止"
+    spin = "活动已暂停，请稍后再来" if ctrl["paused"] else None
+    return ctrl, signup, spin
 
 
 def _audit(conn, uid, action, detail=""):
@@ -636,7 +638,7 @@ def _audit(conn, uid, action, detail=""):
 def lottery_state(uid):
     """公开状态 + 登入者个人状态；收款码文件绝不出现在公开响应里。"""
     with _db_lock, db() as conn:
-        ctrl, _ = _lottery_controls(conn)
+        ctrl, _, _ = _lottery_controls(conn)
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
         spins = conn.execute(
             "SELECT s.user_id,s.amount,s.spun_at,u.nickname FROM lottery_spins s"
@@ -664,8 +666,8 @@ def lottery_state(uid):
         "entryCount": cnt,
         "spinCount": spin_cnt,
         "paused": ctrl["paused"],      # 站长暂停活动（前端锁定上传/抽奖）
-        "startAt": ctrl["startAt"],    # 活动开始时间（None=立即开放，未到点服务端拦截）
-        "deadline": ctrl["deadline"],  # 报名截止时间（None=未设，到点服务端拦截）
+        "startAt": ctrl["startAt"],    # 报名开始时间（None=立即开放，未到点服务端拦截报名）
+        "deadline": ctrl["deadline"],  # 报名截止时间（None=未设，到点服务端拦截报名；抽奖不受影响）
         "prizes": [{"amount": a, "prob": p} for a, p in LOTTERY_PRIZES],
         "results": [{"nickname": r["nickname"], "amount": r["amount"], "at": r["spun_at"]} for r in spins],
         "me": me,
@@ -686,7 +688,7 @@ def lottery_upload(uid, image):
     if not ext:
         return None, "文件内容不是有效图片", 400
     with _db_lock, db() as conn:
-        _, closed = _lottery_controls(conn)
+        _, closed, _ = _lottery_controls(conn)
         if closed:
             return None, closed, 403
         if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
@@ -728,7 +730,7 @@ def lottery_withdraw(uid):
 def lottery_spin(uid):
     """转盘抽奖：须已上传收款码报名，每人一次，金额由服务端加权随机定死。"""
     with _db_lock, db() as conn:
-        _, closed = _lottery_controls(conn)
+        _, _, closed = _lottery_controls(conn)
         if closed:
             return None, closed, 403
         if not conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)).fetchone():
@@ -751,7 +753,7 @@ def lottery_admin_list(uid):
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
         lim = conn.execute("SELECT v FROM lottery_meta WHERE k='budget_limit'").fetchone()
-        ctrl, _ = _lottery_controls(conn)
+        ctrl, _, _ = _lottery_controls(conn)
         audit = conn.execute(
             "SELECT at,actor,action,detail FROM lottery_audit ORDER BY id DESC LIMIT 50"
         ).fetchall()
@@ -800,7 +802,8 @@ def lottery_set_budget(uid, limit):
 
 
 def lottery_set_controls(uid, paused, deadline, start_at=None):
-    """站长活动窗口：paused 暂停；start_at 未到点锁；deadline 到点锁（均 None=清除）。"""
+    """站长报名窗口：paused 全局暂停；start_at 报名未到点锁；deadline 报名到点锁（均 None=清除）。
+    抽奖不受报名窗口限制（仅 paused 可停）。"""
     with _db_lock, db() as conn:
         if not _is_site_admin(conn, uid):
             return None, "仅站长可操作活动开关", 403
@@ -815,7 +818,7 @@ def lottery_set_controls(uid, paused, deadline, start_at=None):
                 conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES (?,?)", (key, val))
         _audit(conn, uid, "活动设置",
                ("已暂停" if paused else "进行中")
-               + " · 开始 " + (start_at or "立即") + " · 截止 " + (deadline or "未设"))
+               + " · 报名开始 " + (start_at or "立即") + " · 报名截止 " + (deadline or "未设"))
     return {"ok": True, "paused": paused, "deadline": deadline, "startAt": start_at}, None, 200
 
 
