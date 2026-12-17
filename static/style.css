@@ -563,16 +563,17 @@ body.loading #ownerName2, body.loading #treeId {
 }
 #wheelCanvas { display: block; width: 100%; height: auto; }
 .wheel-pointer {
-  position: absolute; top: -6px; left: 50%; translate: -50% 0; z-index: 2;
-  width: 0; height: 0;
-  border-left: 13px solid transparent; border-right: 13px solid transparent;
-  border-top: 30px solid #f7c948;
-  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .4));
+  position: absolute; top: -10px; left: 50%; translate: -50% 0; z-index: 2;
+  width: 30px; height: 40px;
+  background: linear-gradient(180deg, #ffe9a8, #f7c948 45%, #d9a93c);
+  clip-path: polygon(50% 100%, 0 18%, 28% 0, 72% 0, 100% 18%);
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .45));
 }
 .wheel-pointer::after {
-  content: ""; position: absolute; left: -7px; top: -26px;
-  border-left: 7px solid transparent; border-right: 7px solid transparent;
-  border-top: 17px solid #b3242a;
+  content: ""; position: absolute; left: 50%; top: 6px; translate: -50% 0;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff8a7a, #b3242a 70%);
+  box-shadow: 0 0 6px rgba(179, 36, 42, .6);
 }
 .wheel-hub {
   position: absolute; left: 50%; top: 50%; translate: -50% -50%; z-index: 2;
@@ -586,7 +587,22 @@ body.loading #ownerName2, body.loading #treeId {
 }
 .wheel-hub:hover:not(:disabled) { scale: 1.06; }
 .wheel-hub:disabled { cursor: wait; opacity: .8; }
+.wheel-hub:not(:disabled) { animation: hub-breathe 2.6s ease-in-out infinite; }
+@keyframes hub-breathe {
+  0%, 100% { box-shadow: 0 4px 12px rgba(0,0,0,.4), inset 0 2px 6px rgba(255,255,255,.25), 0 0 0 0 rgba(247,201,72,.55); }
+  50% { box-shadow: 0 4px 12px rgba(0,0,0,.4), inset 0 2px 6px rgba(255,255,255,.25), 0 0 0 12px rgba(247,201,72,0); }
+}
 .wheel-hint { margin-top: 12px; font-size: 13px; color: #9a7a6d; }
+
+/* 跨年倒计时 + 拖拽上传提示 */
+.lottery-countdown {
+  margin: 10px auto 0; display: inline-block;
+  padding: 6px 14px; border-radius: 999px;
+  background: linear-gradient(135deg, rgba(247,201,72,.16), rgba(179,36,42,.10));
+  border: 1px solid rgba(217,169,60,.5);
+  font-size: 13px; font-weight: 600; color: #7a4a10;
+}
+#uploadBox.drag-over { outline: 2px dashed #d9a93c; outline-offset: 6px; border-radius: 12px; }
 
 /* 我的奖金 */
 .prize-mine {
@@ -611,6 +627,10 @@ body.loading #ownerName2, body.loading #treeId {
 }
 .prize-table th { color: #7a2a1a; font-size: 13px; }
 .prize-table tr.prize-top td { color: #b3242a; font-weight: 700; background: rgba(247, 201, 72, .18); }
+.prize-chip {
+  display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+  margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(126, 24, 29, .4);
+}
 
 /* 最新中奖 */
 .lottery-results {
@@ -623,6 +643,17 @@ body.loading #ownerName2, body.loading #treeId {
   font-size: 14px; color: #4a2c1a;
 }
 .lottery-results li b { color: #b3242a; }
+.lottery-results .lr-left { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.lottery-results .lr-left small { font-size: 11px; color: #9a7a6d; }
+.lottery-results .lr-amt {
+  padding: 2px 9px; border-radius: 6px; font-size: 13px;
+  border: 1px solid rgba(126, 24, 29, .35);
+}
+.lr-100 { background: linear-gradient(135deg, #ffe9a8, #f7c948); color: #8f1d22; }
+.lr-50 { background: #f3d9a0; color: #7e181d; }
+.lr-20 { background: #b3242a; color: #ffe9b8; }
+.lr-10 { background: #f7e7c3; color: #a0342c; }
+.lr-5 { background: #9a2228; color: #f3d9a0; }
 
 /* 中奖弹窗 */
 .prize-modal { position: relative; overflow: hidden; }
@@ -643,6 +674,31 @@ body.loading #ownerName2, body.loading #treeId {
   0% { translate: 0 0; opacity: 0; }
   20% { opacity: 1; }
   100% { translate: var(--cx) var(--cy); opacity: 0; }
+}
+
+/* 分级庆祝：¥100 旋转光芒+金币雨，¥50 加币（JS 生成 .coin-rain） */
+.prize-modal.prize-jackpot::before {
+  content: ""; position: absolute; left: 50%; top: 42%;
+  width: 360px; height: 360px; translate: -50% -50%;
+  background: repeating-conic-gradient(rgba(247, 201, 72, .30) 0 9deg, transparent 9deg 24deg);
+  border-radius: 50%; animation: rays-spin 9s linear infinite;
+  pointer-events: none;
+}
+.prize-modal.prize-jackpot > :not(.prize-burst) { position: relative; z-index: 1; }
+@keyframes rays-spin { to { rotate: 360deg; } }
+.coin-rain {
+  position: absolute; top: -8%; opacity: 0;
+  animation: coin-rain-fall var(--dur) linear var(--delay) forwards;
+}
+@keyframes coin-rain-fall {
+  0% { translate: 0 0; rotate: 0deg; opacity: 0; }
+  12% { opacity: 1; }
+  100% { translate: var(--drift) 340px; rotate: 220deg; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wheel-hub:not(:disabled) { animation: none; }
+  .prize-modal.prize-jackpot::before { animation: none; }
+  .coin-rain { display: none; }
 }
 
 /* 站长台账 */

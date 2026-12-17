@@ -13,6 +13,7 @@
   <div class="auth-card lottery-card">
     <h1>🎡 2027 跨年幸运转盘</h1>
     <p class="auth-sub">注册并上传<b>支付宝收款码</b>即可转动转盘<br>每人一次 · 奖金 ¥5–¥100 · 站长按收款码转账</p>
+    <p id="nyCountdown" class="lottery-countdown">🎆 距 2027 新年加载中…</p>
     <p id="lotteryStatus" class="lottery-status" aria-live="polite">加载中…</p>
 
     <section id="loginHint" hidden>
@@ -25,7 +26,7 @@
         ⚠️ 请上传「<b>收款码</b>」（别人扫了给你转钱用的二维码），<b>切勿上传「付款码」</b>——付款码泄露会被盗刷！
         收款码仅站长可见，只用于发放奖金；抽奖前可随时撤回并删除。
       </div>
-      <label class="field">选择收款码截图（PNG/JPG/GIF/WebP，≤2MB）
+      <label class="field">选择 / 拖入 / 粘贴收款码截图（PNG/JPG/GIF/WebP，≤2MB）
         <input type="file" id="qrFile" accept="image/png,image/jpeg,image/gif,image/webp">
       </label>
       <img id="qrPreview" class="lottery-preview" hidden alt="收款码预览">
@@ -81,7 +82,7 @@
 <div id="prizeOverlay" class="overlay" hidden>
   <div class="modal prize-modal" role="dialog" aria-modal="true" aria-label="中奖结果">
     <div class="prize-burst" aria-hidden="true"></div>
-    <h2>🧧 恭喜中奖</h2>
+    <h2 id="prizeTitle">🧧 恭喜中奖</h2>
     <p class="prize-big" id="prizeBig">¥--</p>
     <p class="create-note">奖金已定格，站长会按你的收款码转账。<br>可在「我的奖金」随时查看。</p>
     <div class="modal-actions">

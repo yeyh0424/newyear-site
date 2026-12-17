@@ -100,6 +100,26 @@
       f.lineWidth = major ? 3 : 1;
       f.stroke();
     }
+    // 带界金铆钉
+    for (const b of bounds) {
+      const a = -Math.PI / 2 + b * SEG;
+      f.beginPath();
+      f.arc(Math.cos(a) * R_FACE * 0.965, Math.sin(a) * R_FACE * 0.965, 4.5, 0, Math.PI * 2);
+      f.fillStyle = "#f7c948";
+      f.fill();
+      f.lineWidth = 1.5;
+      f.strokeStyle = "rgba(126,24,29,.7)";
+      f.stroke();
+    }
+    // 丝绸高光 + 边缘暗角（整盘统一光照）
+    const sheen = f.createRadialGradient(-R_FACE * 0.38, -R_FACE * 0.42, R_FACE * 0.1, 0, 0, R_FACE);
+    sheen.addColorStop(0, "rgba(255,255,255,.22)");
+    sheen.addColorStop(0.55, "rgba(255,255,255,0)");
+    sheen.addColorStop(1, "rgba(60,10,12,.24)");
+    f.beginPath();
+    f.arc(0, 0, R_FACE, 0, Math.PI * 2);
+    f.fillStyle = sheen;
+    f.fill();
     // 中心底盘
     f.beginPath();
     f.arc(0, 0, 74, 0, Math.PI * 2);
@@ -127,6 +147,18 @@
     ctx.save();
     ctx.rotate(rotation);
     ctx.drawImage(face, -C, -C);
+    // 👑 金色细缝星闪（与灯泡交替明暗，随盘转动）
+    const ca = -Math.PI / 2 + 0.5 * SEG;
+    ctx.save();
+    ctx.translate(Math.cos(ca) * R_FACE * 0.8, Math.sin(ca) * R_FACE * 0.8);
+    ctx.strokeStyle = "rgba(255,246,216," + (bulbPhase ? 0.35 : 0.9) + ")";
+    ctx.lineWidth = 2;
+    const sr = bulbPhase ? 6 : 9;
+    ctx.beginPath();
+    ctx.moveTo(-sr, 0); ctx.lineTo(sr, 0);
+    ctx.moveTo(0, -sr); ctx.lineTo(0, sr);
+    ctx.stroke();
+    ctx.restore();
     ctx.restore();
     // 圈上 20 颗灯泡（不随盘转，交替闪烁；与格数解耦）
     const BULBS = 20;
@@ -194,6 +226,49 @@
     })(t0);
   }
 
+  /* 分级庆祝：¥100 金币雨+旋转光芒 / ¥50 加币 / 其余基础双币；金额滚动定格 */
+  function showPrize(amount) {
+    const modal = document.querySelector(".prize-modal");
+    const burst = document.querySelector(".prize-burst");
+    burst.textContent = "";
+    modal.classList.remove("prize-jackpot", "prize-big-win");
+    if (amount >= 100) {
+      modal.classList.add("prize-jackpot");
+      $("prizeTitle").textContent = "👑 鸿运当头 · 天选之人";
+    } else if (amount >= 50) {
+      modal.classList.add("prize-big-win");
+      $("prizeTitle").textContent = "🎉 手气爆棚";
+    } else {
+      $("prizeTitle").textContent = "🧧 恭喜中奖";
+    }
+    if (!REDUCED) {
+      const n = amount >= 100 ? 14 : amount >= 50 ? 8 : 0;
+      for (let i = 0; i < n; i++) {
+        const c = document.createElement("span");
+        c.className = "coin-rain";
+        c.textContent = i % 3 === 0 ? "✨" : "🪙";
+        c.style.left = (4 + Math.random() * 92) + "%";
+        c.style.setProperty("--dur", (1.6 + Math.random() * 1.6) + "s");
+        c.style.setProperty("--delay", (Math.random() * 1.2) + "s");
+        c.style.setProperty("--drift", (Math.random() * 60 - 30) + "px");
+        c.style.fontSize = (16 + Math.random() * 12) + "px";
+        burst.appendChild(c);
+      }
+    }
+    $("prizeOverlay").hidden = false;
+    countUp($("prizeBig"), amount);
+  }
+
+  function countUp(el, amount) {
+    if (REDUCED) { el.textContent = "¥" + amount; return; }
+    const t0 = performance.now(), DUR = 900;
+    (function step(now) {
+      const t = Math.min(1, (now - t0) / DUR);
+      el.textContent = "¥" + Math.round(amount * easeOutCubic(t));
+      if (t < 1) requestAnimationFrame(step);
+    })(t0);
+  }
+
   let state = null;
 
   function render() {
@@ -211,7 +286,14 @@
     for (const p of state.prizes) {
       const tr = document.createElement("tr");
       const slots = SLOTS.filter(s => s === p.amount).length;
-      for (const txt of ["¥" + p.amount, Math.round(p.prob * 100) + "%", slots + " / " + N + " 格"]) {
+      const tdAmt = document.createElement("td");
+      const chip = document.createElement("span");
+      chip.className = "prize-chip";
+      chip.style.background = FACE[p.amount].bg;
+      tdAmt.appendChild(chip);
+      tdAmt.appendChild(document.createTextNode((p.amount === 100 ? "👑 " : "") + "¥" + p.amount));
+      tr.appendChild(tdAmt);
+      for (const txt of [Math.round(p.prob * 100) + "%", slots + " / " + N + " 格"]) {
         const td = document.createElement("td");
         td.textContent = txt;
         tr.appendChild(td);
@@ -225,11 +307,18 @@
     ul.textContent = "";
     for (const r of state.results.slice(0, 20)) {
       const li = document.createElement("li");
+      const left = document.createElement("span");
+      left.className = "lr-left";
       const nick = document.createElement("span");
       nick.textContent = r.nickname;
+      const when = document.createElement("small");
+      when.textContent = relTime(r.at);
+      left.appendChild(nick);
+      left.appendChild(when);
       const amt = document.createElement("b");
+      amt.className = "lr-amt lr-" + r.amount;
       amt.textContent = "¥" + r.amount;
-      li.appendChild(nick);
+      li.appendChild(left);
       li.appendChild(amt);
       ul.appendChild(li);
     }
@@ -277,16 +366,38 @@
       .catch(err => toast(err.message, 3200));
   }
 
+  function relTime(iso) {
+    if (!iso) return "";
+    const d = Date.now() - new Date(iso).getTime();
+    if (d < 60000) return "刚刚";
+    if (d < 3600000) return Math.floor(d / 60000) + " 分钟前";
+    if (d < 86400000) return Math.floor(d / 3600000) + " 小时前";
+    return Math.floor(d / 86400000) + " 天前";
+  }
+
+  /* 跨年倒计时（北京时间 2027-01-01 00:00） */
+  const NY_TARGET = new Date("2027-01-01T00:00:00+08:00").getTime();
+  function tickCountdown() {
+    const el = $("nyCountdown");
+    const d = NY_TARGET - Date.now();
+    if (d <= 0) { el.textContent = "🎊 2027 新年快乐！好运常伴"; return; }
+    const days = Math.floor(d / 86400000);
+    const hrs = Math.floor(d % 86400000 / 3600000);
+    const mins = Math.floor(d % 3600000 / 60000);
+    el.textContent = "🎆 距 2027 新年还有 " + days + " 天 " + hrs + " 时 " + mins + " 分";
+  }
+  tickCountdown();
+  setInterval(tickCountdown, 30000);
+
   function load() {
     api("/api/lottery")
       .then(j => { state = j; render(); })
       .catch(err => { statusEl.textContent = err.message; });
   }
 
-  /* 选图即预览；上传走 base64 JSON（与站点其余 API 同形） */
+  /* 选图 / 拖入 / 粘贴即预览；上传走 base64 JSON（与站点其余 API 同形） */
   let dataUrl = null;
-  $("qrFile").addEventListener("change", () => {
-    const f = $("qrFile").files[0];
+  function acceptFile(f) {
     dataUrl = null;
     $("qrPreview").hidden = true;
     if (!f) return;
@@ -299,6 +410,32 @@
       $("qrPreview").hidden = false;
     };
     fr.readAsDataURL(f);
+  }
+  $("qrFile").addEventListener("change", () => acceptFile($("qrFile").files[0]));
+  const upBox = $("uploadBox");
+  ["dragenter", "dragover"].forEach(ev => upBox.addEventListener(ev, e => {
+    e.preventDefault();
+    upBox.classList.add("drag-over");
+  }));
+  ["dragleave", "drop"].forEach(ev => upBox.addEventListener(ev, e => {
+    e.preventDefault();
+    upBox.classList.remove("drag-over");
+  }));
+  upBox.addEventListener("drop", e => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) acceptFile(f);
+  });
+  document.addEventListener("paste", e => {
+    if (upBox.hidden) return;
+    const items = (e.clipboardData || {}).items || [];
+    for (const it of items) {
+      if (it.kind === "file" && /^image\//.test(it.type)) {
+        const f = it.getAsFile();
+        if (f) { acceptFile(f); toast("已读取剪贴板截图 📋"); }
+        e.preventDefault();
+        return;
+      }
+    }
   });
 
   $("uploadBtn").addEventListener("click", () => {
@@ -334,8 +471,7 @@
     })
       .then(j => {
         spinTo(j.amount, () => {
-          $("prizeBig").textContent = "¥" + j.amount;
-          $("prizeOverlay").hidden = false;
+          showPrize(j.amount);
           load();
         });
       })
@@ -347,7 +483,10 @@
       });
   });
 
-  $("prizeClose").addEventListener("click", () => { $("prizeOverlay").hidden = true; });
+  $("prizeClose").addEventListener("click", () => {
+    $("prizeOverlay").hidden = true;
+    document.querySelector(".prize-burst").textContent = "";
+  });
 
   load();
 })();

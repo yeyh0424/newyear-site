@@ -210,7 +210,7 @@ def main():
         # 公开结果
         s, b, _ = req("GET", "/api/lottery")
         check("public-results", s == 200 and b["spinCount"] == 3 and len(b["results"]) == 3
-              and all(r["amount"] in AMOUNTS for r in b["results"])
+              and all(r["amount"] in AMOUNTS and r.get("at") for r in b["results"])
               and "alipay" not in json.dumps(b), (s, b))
 
         # 站长台账 + 收款码鉴权
@@ -238,7 +238,13 @@ def main():
         html = r.read().decode()
         check("lottery-page", r.status == 200 and "wheelCanvas" in html
               and "切勿上传「付款码」" in html and "prizeTable" in html
-              and 'href="/lottery/admin"' in html)
+              and 'href="/lottery/admin"' in html
+              and "nyCountdown" in html and "prizeTitle" in html and "粘贴" in html)
+        s, b, _ = req("GET", "/lottery.js")
+        js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
+        check("lottery-js-ux", s == 200 and "acceptFile" in js and "paste" in js
+              and "dragover" in js and "coin-rain" in js and "prize-jackpot" in js
+              and "nyCountdown" in js and "relTime" in js and "prize-chip" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")

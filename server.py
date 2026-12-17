@@ -593,7 +593,7 @@ def lottery_state(uid):
     with _db_lock, db() as conn:
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
         spins = conn.execute(
-            "SELECT s.user_id,s.amount,u.nickname FROM lottery_spins s"
+            "SELECT s.user_id,s.amount,s.spun_at,u.nickname FROM lottery_spins s"
             " JOIN users u ON u.id=s.user_id ORDER BY s.spun_at DESC, s.user_id DESC LIMIT 50"
         ).fetchall()
         spin_cnt = conn.execute("SELECT COUNT(*) c FROM lottery_spins").fetchone()["c"]
@@ -616,7 +616,7 @@ def lottery_state(uid):
         "entryCount": cnt,
         "spinCount": spin_cnt,
         "prizes": [{"amount": a, "prob": p} for a, p in LOTTERY_PRIZES],
-        "results": [{"nickname": r["nickname"], "amount": r["amount"]} for r in spins],
+        "results": [{"nickname": r["nickname"], "amount": r["amount"], "at": r["spun_at"]} for r in spins],
         "me": me,
     }
 
