@@ -58,7 +58,23 @@
         <button type="button" id="deadlineSave" class="btn-ghost la-btn">保存截止</button>
         <button type="button" id="deadlineClear" class="btn-ghost la-btn">清除</button>
       </div>
-      <p class="la-ctrl-note"><b>报名窗口</b>只控制上传收款码报名（未到点/已截止服务端拒绝，到点自动开关）；<b>抽奖不受报名窗口限制</b>，已报名者随时可抽，仅「暂停活动」可全停（已抽奖金不受影响，仍可打标返款）。时间均按北京时间 <b>24 小时制</b>，报名开始须早于截止。</p>
+      <div class="la-controls-row">
+        <label class="la-budget-label">抽奖开始
+          <input type="date" id="spinStartInput" aria-label="抽奖开始日期">
+          <select id="spinStartHour" class="la-time-sel" aria-label="抽奖开始小时（24 小时制）"></select><span class="la-time-colon">:</span><select id="spinStartMin" class="la-time-sel" aria-label="抽奖开始分钟"></select>
+        </label>
+        <button type="button" id="spinStartSave" class="btn-ghost la-btn">保存开始</button>
+        <button type="button" id="spinStartClear" class="btn-ghost la-btn">立即开放</button>
+      </div>
+      <div class="la-controls-row">
+        <label class="la-budget-label">抽奖截止
+          <input type="date" id="spinDeadlineInput" aria-label="抽奖截止日期">
+          <select id="spinDeadlineHour" class="la-time-sel" aria-label="抽奖截止小时（24 小时制）"></select><span class="la-time-colon">:</span><select id="spinDeadlineMin" class="la-time-sel" aria-label="抽奖截止分钟"></select>
+        </label>
+        <button type="button" id="spinDeadlineSave" class="btn-ghost la-btn">保存截止</button>
+        <button type="button" id="spinDeadlineClear" class="btn-ghost la-btn">清除</button>
+      </div>
+      <p class="la-ctrl-note"><b>报名窗口</b>只控制上传收款码报名，<b>抽奖窗口</b>只控制转盘抽奖，两窗口<b>互不影响</b>（可先报名后抽奖，各自到点自动开关）；「暂停活动」全局全停（已抽奖金不受影响，仍可打标返款）。时间均按北京时间 <b>24 小时制</b>，各窗口开始须早于截止。</p>
     </section>
 
     <section class="la-toolbar">

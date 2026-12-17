@@ -451,7 +451,7 @@
 
   let state = null;
 
-  /* 报名窗口/暂停（服务端同样拦截，这里只做呈现与提前锁定）；抽奖只受暂停开关限制 */
+  /* 报名/抽奖双窗口 + 暂停（服务端同样拦截，这里只做呈现与提前锁定） */
   function notStarted() {
     return !!(state && state.startAt && Date.now() < Date.parse(state.startAt));
   }
@@ -459,14 +459,20 @@
     return !!(state && (state.paused || notStarted()
       || (state.deadline && Date.now() >= Date.parse(state.deadline))));
   }
+  function spinNotStarted() {
+    return !!(state && state.spinStartAt && Date.now() < Date.parse(state.spinStartAt));
+  }
+  function spinOver() {
+    return !!(state && state.spinDeadline && Date.now() >= Date.parse(state.spinDeadline));
+  }
   function spinBlocked() {
-    return !!(state && state.paused);
+    return !!(state && (state.paused || spinNotStarted() || spinOver()));
   }
 
   function render() {
     const me = state.me;
     statusEl.textContent = "已有 " + state.entryCount + " 人报名 · " + state.spinCount + " 人已抽中奖金";
-    // 报名未开始/暂停/截止提示（进行中预告报名开始与截止时间；抽奖不受报名窗口影响）
+    // 报名/抽奖双窗口提示（两窗口独立，各自到点自动开关）
     const closed = signupClosed();
     const notice = $("lotteryNotice");
     if (state.paused) {
@@ -474,6 +480,13 @@
       notice.hidden = false;
     } else if (notStarted()) {
       notice.textContent = "🕐 报名尚未开始，将于 " + state.startAt.slice(0, 16).replace("T", " ") + " 开放（北京时间），敬请期待！";
+      notice.hidden = false;
+    } else if (spinNotStarted()) {
+      notice.textContent = "🕐 抽奖将于 " + state.spinStartAt.slice(0, 16).replace("T", " ") + " 开放（北京时间）"
+        + (closed ? "；报名已截止" : "；报名进行中，可先上传收款码报名") + "，敬请期待！";
+      notice.hidden = false;
+    } else if (spinOver()) {
+      notice.textContent = "⏰ 抽奖已截止，感谢参与！";
       notice.hidden = false;
     } else if (closed) {
       notice.textContent = "⏰ 报名已截止，感谢参与！已报名的朋友仍可抽奖。";
@@ -519,7 +532,7 @@
     $("adminBox").hidden = !me || !me.isAdmin;
     if (!spinning) {
       $("spinBtn").disabled = spinBlocked();
-      $("spinBtn").textContent = spinBlocked() ? "已暂停" : "抽奖";
+      $("spinBtn").textContent = spinBlocked() ? (state.paused ? "已暂停" : spinNotStarted() ? "未开始" : "已截止") : "抽奖";
     }
     if (me && me.spun) {
       $("myAmount").textContent = "¥" + me.amount;
@@ -873,11 +886,13 @@
         }
         changed = fresh.length > 0 || j.entryCount !== state.entryCount
           || JSON.stringify(j.me) !== JSON.stringify(state.me)
-          || j.paused !== state.paused || j.deadline !== state.deadline || j.startAt !== state.startAt;
+          || j.paused !== state.paused || j.deadline !== state.deadline || j.startAt !== state.startAt
+          || j.spinStartAt !== state.spinStartAt || j.spinDeadline !== state.spinDeadline;
       }
-      const wasClosed = signupClosed();
+      const wasClosed = signupClosed(), wasSpin = spinBlocked();
       state = j;
-      if (changed || signupClosed() !== wasClosed) render();  // 无变化不重绘，避免跑马灯每 30s 跳回起点
+      // 无变化不重绘，避免跑马灯每 30s 跳回起点；窗口到点翻转即时刷新
+      if (changed || signupClosed() !== wasClosed || spinBlocked() !== wasSpin) render();
     }).catch(() => {});
   }, 30000);
 
@@ -953,7 +968,8 @@
   $("spinBtn").addEventListener("click", () => {
     if (spinning) return;
     if (spinBlocked()) {
-      toast("⏸ 活动已暂停，请稍后再来", 3200);
+      toast(state.paused ? "⏸ 活动已暂停，请稍后再来"
+        : spinNotStarted() ? "🕐 抽奖尚未开始，敬请期待" : "⏰ 抽奖已截止", 3200);
       return;
     }
     if (!confirm("每人只能抽一次，转完即定格。开始抽奖？")) return;

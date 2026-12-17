@@ -116,7 +116,8 @@ def main():
         s, b, _ = req("GET", "/api/lottery")
         check("anon-state", s == 200 and b["me"] is None and b["entryCount"] == 0
               and b["spinCount"] == 0 and b["results"] == []
-              and b["paused"] is False and b["deadline"] is None and b["startAt"] is None, (s, b))
+              and b["paused"] is False and b["deadline"] is None and b["startAt"] is None
+              and b["spinStartAt"] is None and b["spinDeadline"] is None, (s, b))
         probs = {p["amount"]: p["prob"] for p in b["prizes"]}
         check("prize-table", probs == {100: 0.01, 50: 0.06, 20: 0.23, 10: 0.25, 5: 0.45}, probs)
 
@@ -283,6 +284,9 @@ def main():
               and "lotteryNotice" in js and "已暂停" in js and "已截止" in js
               and "报名截止" in js and "notStarted" in js and "尚未开始" in js
               and "startAt" in js, s)
+        check("lottery-js-round7", s == 200 and "spinNotStarted" in js and "spinOver" in js
+              and "抽奖尚未开始" in js and "抽奖已截止" in js and "spinStartAt" in js
+              and "spinDeadline" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
@@ -297,6 +301,9 @@ def main():
               and "laControls" in body and "pauseBtn" in body and "deadlineInput" in body
               and "startInput" in body and "startSave" in body
               and "laAudit" in body and "laCopyUnpaid" in body, s)
+        check("admin-spin-window", 'id="spinStartInput"' in body and 'id="spinDeadlineInput"' in body
+              and 'id="spinStartHour"' in body and 'id="spinDeadlineMin"' in body
+              and "抽奖开始" in body and "抽奖截止" in body and "互不影响" in body, body[:200])
         # 控制⑤：时间选择器 24 小时制（date + 时/分下拉，弃 datetime-local）
         check("admin-time-24h", 'type="date" id="startInput"' in body
               and 'type="date" id="deadlineInput"' in body
@@ -313,6 +320,7 @@ def main():
               and "renderControls" in js and "renderAudit" in js and "saveControls" in js
               and "/api/lottery/controls" in js and "laCopyUnpaid" in js
               and "startSave" in js and "curStart" in js
+              and "curSpinStart" in js and "spinStartSave" in js and "spinDeadlineSave" in js
               and "fillTimeSelects" in js and "getTime" in js and "setTime" in js
               and "h < 24" in js and "m < 60" in js
               and "freshEntry" in js and "30000" in js, s)
@@ -363,10 +371,11 @@ def main():
         check("budget-clear-ok", s == 200 and b.get("limit") is None
               and b2["budget"]["limit"] is None, (b, b2.get("budget")))
 
-        # 控制①④：活动开关 + 开始/截止时间（仅站长；服务端拦截报名/抽奖）
-        def setctl(cookie, paused, deadline, start=None):
+        # 控制①④：活动开关 + 报名开始/截止时间（仅站长；服务端拦截报名）
+        def setctl(cookie, paused, deadline, start=None, spin_start=None, spin_deadline=None):
             return req("POST", "/api/lottery/controls",
-                       {"paused": paused, "deadline": deadline, "startAt": start}, cookie=cookie)
+                       {"paused": paused, "deadline": deadline, "startAt": start,
+                        "spinStartAt": spin_start, "spinDeadline": spin_deadline}, cookie=cookie)
 
         s, b, _ = setctl(None, True, None)
         check("controls-anon-401", s == 401, (s, b))
@@ -417,15 +426,48 @@ def main():
         s, b, _ = setctl(ckA, False, None, None)
         check("start-clear-ok", s == 200 and b.get("startAt") is None, (s, b))
 
+        # 窗口分离②：抽奖独立时间窗（spin_start_at/spin_deadline，与报名窗口互不影响）
+        sF, bF, ckF = register("转盘戊%d" % stamp, "10.9.5.1")
+        sG, bG, ckG = register("转盘己%d" % stamp, "10.9.5.2")
+        check("spinwin-register", sF == sG == 200 and ckF and ckG, (sF, sG))
+        s, b, _ = setctl(ckA, False, None, None, "not-a-date")
+        check("spinwin-bad-400", s == 400, (s, b))
+        s, b, _ = setctl(ckA, False, None, None, "2027-06-01T00:00")
+        check("controls-spin-start-ok", s == 200 and (b.get("spinStartAt") or "").startswith("2027-06-01T00:00"), (s, b))
+        s, b, _ = req("GET", "/api/lottery")
+        check("spinwin-public", (b.get("spinStartAt") or "").startswith("2027-06-01T00:00")
+              and b.get("spinDeadline") is None, b)
+        s, b, _ = upload(ckF, PNG, ip="10.9.5.3")  # 抽奖未开始不影响报名（第 6 人）
+        check("spinwin-upload-open", s == 200 and b["entryCount"] == 6, (s, b))
+        s, b, _ = spin(ckF)
+        check("spinwin-spin-403", s == 403 and "抽奖尚未开始" in b.get("error", ""), (s, b))
+        s, b, _ = spin(ckD)  # D 已抽，但窗口拦截先于「每人一次」
+        check("spinwin-before-spun-403", s == 403 and "抽奖尚未开始" in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, None, None, "2020-01-01T00:00")  # 过去开始 → 抽奖开放
+        s, b, _ = spin(ckF)
+        check("spinwin-spin-open", s == 200 and b.get("amount") in AMOUNTS, (s, b))
+        s, b, _ = setctl(ckA, False, None, None, None, "2020-01-01T00:00")  # 抽奖已截止
+        s, b, _ = spin(ckF)
+        check("spinwin-deadline-403", s == 403 and "抽奖已截止" in b.get("error", ""), (s, b))
+        s, b, _ = upload(ckG, PNG, ip="10.9.5.4")  # 抽奖截止不影响报名（第 7 人）
+        check("spinwin-deadline-upload-open", s == 200 and b["entryCount"] == 7, (s, b))
+        s, b, _ = setctl(ckA, False, None, None, "2027-06-01T00:00", "2027-01-01T00:00")
+        check("spinwin-after-deadline-400", s == 400, (s, b))
+        s, b, _ = setctl(ckA, False, None, None, None, None)
+        check("spinwin-clear-ok", s == 200 and b.get("spinStartAt") is None
+              and b.get("spinDeadline") is None, (s, b))
+
         # 控制③：审计日志（打标/撤销/预算/开关均记录；仅站长可见）
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
-        check("controls-admin-shape", b.get("controls") == {"paused": False, "startAt": None, "deadline": None},
-              b.get("controls"))
+        check("controls-admin-shape", b.get("controls") == {"paused": False, "startAt": None, "deadline": None,
+              "spinStartAt": None, "spinDeadline": None}, b.get("controls"))
         acts = [a["action"] for a in b.get("audit", [])]
         check("audit-records", all(x in acts for x in
               ("标记返款", "撤销返款", "设置预算上限", "清除预算上限", "活动设置")), acts)
         check("audit-detail", any(a["action"] == "标记返款" and "¥" in (a.get("detail") or "")
                                   and a.get("actor") and a.get("at") for a in b["audit"]), b.get("audit"))
+        check("audit-spin-window", any(a["action"] == "活动设置" and "抽奖开始" in (a.get("detail") or "")
+                                       and "报名开始" in (a.get("detail") or "") for a in b["audit"]), b.get("audit"))
         s, b, _ = req("GET", "/api/lottery")
         check("audit-not-public", "audit" not in json.dumps(b) and "actor" not in json.dumps(b), b)
 
@@ -449,10 +491,10 @@ def main():
         backups = os.listdir(os.path.join(tmp, "data", "backups"))
         if len(backups) == 1:
             bdir = os.path.join(tmp, "data", "backups", backups[0])
-            ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 5
+            ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 7
             with open(os.path.join(bdir, "snapshot.json"), encoding="utf-8") as f:
                 snap = json.load(f)
-            ok_snap = len(snap["entries"]) == 5 and len(snap["spins"]) == 5
+            ok_snap = len(snap["entries"]) == 7 and len(snap["spins"]) == 6
         check("reset-backup", ok_arc and ok_snap, backups)
         s, b, _ = req("GET", "/api/lottery")
         check("reset-state-zero", s == 200 and b["entryCount"] == 0

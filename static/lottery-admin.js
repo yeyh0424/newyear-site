@@ -5,7 +5,7 @@
   const statusEl = $("laStatus");
   let participants = [];
   let budget = null;
-  let controls = { paused: false, startAt: null, deadline: null };
+  let controls = { paused: false, startAt: null, deadline: null, spinStartAt: null, spinDeadline: null };
   let audit = [];
   let lastJson = "";
   let filter = "all";
@@ -129,7 +129,7 @@
   /* ---- 暂停开关 + 报名开始/截止时间（服务端拦截报名；抽奖只受暂停限制） ---- */
   /* 时间输入 = 日期 + 24 小时制时/分下拉（datetime-local 会跟随系统显示上午/下午，弃用） */
   function fillTimeSelects() {
-    for (const id of ["startHour", "deadlineHour"]) {
+    for (const id of ["startHour", "deadlineHour", "spinStartHour", "spinDeadlineHour"]) {
       const sel = $(id);
       for (let h = 0; h < 24; h++) {
         const o = document.createElement("option");
@@ -137,7 +137,7 @@
         sel.appendChild(o);
       }
     }
-    for (const id of ["startMin", "deadlineMin"]) {
+    for (const id of ["startMin", "deadlineMin", "spinStartMin", "spinDeadlineMin"]) {
       const sel = $(id);
       for (let m = 0; m < 60; m++) {
         const o = document.createElement("option");
@@ -162,49 +162,80 @@
     const btn = $("pauseBtn");
     btn.textContent = controls.paused ? "▶ 恢复活动" : "⏸ 暂停活动";
     btn.setAttribute("aria-pressed", String(controls.paused));
-    const notYet = controls.startAt && Date.now() < Date.parse(controls.startAt);
-    const closedByTime = controls.deadline && Date.now() >= Date.parse(controls.deadline);
+    const now = Date.now();
+    const sNotYet = controls.startAt && now < Date.parse(controls.startAt);
+    const sClosed = controls.deadline && now >= Date.parse(controls.deadline);
+    const zNotYet = controls.spinStartAt && now < Date.parse(controls.spinStartAt);
+    const zClosed = controls.spinDeadline && now >= Date.parse(controls.spinDeadline);
+    const fmt = s => s.slice(0, 16).replace("T", " ");
+    const signupTxt = sNotYet ? "🕐 报名未开始（" + fmt(controls.startAt) + "）"
+      : sClosed ? "⏰ 报名已截止" : "报名开放";
+    const spinTxt = zNotYet ? "🕐 抽奖未开始（" + fmt(controls.spinStartAt) + "）"
+      : zClosed ? "⏰ 抽奖已截止" : "抽奖开放";
     const st = $("ctrlState");
-    st.textContent = controls.paused ? "⏸ 已暂停"
-      : notYet ? "🕐 报名未开始（" + controls.startAt.slice(0, 16).replace("T", " ") + "）"
-      : closedByTime ? "⏰ 报名已截止（抽奖仍开放）" : "🟢 进行中";
-    st.className = "la-ctrl-state " + (controls.paused || notYet || closedByTime ? "la-ctrl-off" : "la-ctrl-on");
+    st.textContent = controls.paused ? "⏸ 已暂停" : signupTxt + " · " + spinTxt;
+    st.className = "la-ctrl-state " + (controls.paused || sNotYet || sClosed || zNotYet || zClosed ? "la-ctrl-off" : "la-ctrl-on");
     setTime("startInput", "startHour", "startMin", controls.startAt);
     setTime("deadlineInput", "deadlineHour", "deadlineMin", controls.deadline);
+    setTime("spinStartInput", "spinStartHour", "spinStartMin", controls.spinStartAt);
+    setTime("spinDeadlineInput", "spinDeadlineHour", "spinDeadlineMin", controls.spinDeadline);
   }
-  function saveControls(paused, deadline, startAt, msg) {
+  function saveControls(msg, over) {
+    const body = Object.assign({
+      paused: controls.paused, deadline: curDeadline(), startAt: curStart(),
+      spinStartAt: curSpinStart(), spinDeadline: curSpinDeadline(),
+    }, over || {});
     api("/api/lottery/controls", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paused: paused, deadline: deadline, startAt: startAt }),
+      body: JSON.stringify(body),
     })
       .then(() => { toast(msg); load(); })
       .catch(err => toast(err.message, 3200));
   }
   const curStart = () => controls.startAt ? controls.startAt.slice(0, 16) : null;
   const curDeadline = () => controls.deadline ? controls.deadline.slice(0, 16) : null;
+  const curSpinStart = () => controls.spinStartAt ? controls.spinStartAt.slice(0, 16) : null;
+  const curSpinDeadline = () => controls.spinDeadline ? controls.spinDeadline.slice(0, 16) : null;
   $("pauseBtn").addEventListener("click", () => {
     if (!controls.paused && !confirm("确定暂停活动？报名与抽奖将被服务端拒绝（已抽奖金不受影响）。")) return;
-    saveControls(!controls.paused, curDeadline(), curStart(),
-      controls.paused ? "▶ 活动已恢复" : "⏸ 活动已暂停");
+    saveControls(controls.paused ? "▶ 活动已恢复" : "⏸ 活动已暂停", { paused: !controls.paused });
   });
   $("startSave").addEventListener("click", () => {
     const v = getTime("startInput", "startHour", "startMin");
     if (!v) { toast("请先选择报名开始日期（或点「立即开放」）"); return; }
-    saveControls(controls.paused, curDeadline(), v, "🕐 报名开始时间已设为 " + v.replace("T", " "));
+    saveControls("🕐 报名开始时间已设为 " + v.replace("T", " "), { startAt: v });
   });
   $("startClear").addEventListener("click", () => {
     setTime("startInput", "startHour", "startMin", null);
-    saveControls(controls.paused, curDeadline(), null, "已立即开放报名（清除开始时间）");
+    saveControls("已立即开放报名（清除开始时间）", { startAt: null });
   });
   $("deadlineSave").addEventListener("click", () => {
     const v = getTime("deadlineInput", "deadlineHour", "deadlineMin");
-    if (!v) { toast("请先选择截止日期"); return; }
-    saveControls(controls.paused, v, curStart(), "⏰ 报名截止已设为 " + v.replace("T", " "));
+    if (!v) { toast("请先选择报名截止日期"); return; }
+    saveControls("⏰ 报名截止已设为 " + v.replace("T", " "), { deadline: v });
   });
   $("deadlineClear").addEventListener("click", () => {
     setTime("deadlineInput", "deadlineHour", "deadlineMin", null);
-    saveControls(controls.paused, null, curStart(), "已清除截止时间");
+    saveControls("已清除报名截止时间", { deadline: null });
+  });
+  $("spinStartSave").addEventListener("click", () => {
+    const v = getTime("spinStartInput", "spinStartHour", "spinStartMin");
+    if (!v) { toast("请先选择抽奖开始日期（或点「立即开放」）"); return; }
+    saveControls("🕐 抽奖开始时间已设为 " + v.replace("T", " "), { spinStartAt: v });
+  });
+  $("spinStartClear").addEventListener("click", () => {
+    setTime("spinStartInput", "spinStartHour", "spinStartMin", null);
+    saveControls("已立即开放抽奖（清除开始时间）", { spinStartAt: null });
+  });
+  $("spinDeadlineSave").addEventListener("click", () => {
+    const v = getTime("spinDeadlineInput", "spinDeadlineHour", "spinDeadlineMin");
+    if (!v) { toast("请先选择抽奖截止日期"); return; }
+    saveControls("⏰ 抽奖截止已设为 " + v.replace("T", " "), { spinDeadline: v });
+  });
+  $("spinDeadlineClear").addEventListener("click", () => {
+    setTime("spinDeadlineInput", "spinDeadlineHour", "spinDeadlineMin", null);
+    saveControls("已清除抽奖截止时间", { spinDeadline: null });
   });
 
   /* ---- 操作审计（最近 50 条，仅站长可见） ---- */
@@ -405,7 +436,7 @@
   function apply(j) {
     participants = j.participants || [];
     budget = j.budget || null;
-    controls = j.controls || { paused: false, startAt: null, deadline: null };
+    controls = j.controls || { paused: false, startAt: null, deadline: null, spinStartAt: null, spinDeadline: null };
     audit = j.audit || [];
     renderStats();
     renderBudget();

@@ -607,12 +607,13 @@ def pick_prize():
 
 
 def _lottery_controls(conn):
-    """活动开关 + 报名窗口（lottery_meta）；返回 (controls dict, 报名拦截原因|None, 抽奖拦截原因|None)。
-    start_at/deadline 只管报名（上传收款码）；抽奖暂不受时间窗限制，仅暂停开关可停。"""
+    """活动开关 + 报名/抽奖双窗口（lottery_meta）；返回 (controls dict, 报名拦截原因|None, 抽奖拦截原因|None)。
+    start_at/deadline 只管报名；spin_start_at/spin_deadline 只管抽奖；paused 全局暂停。"""
     meta = {r["k"]: r["v"] for r in conn.execute(
-        "SELECT k,v FROM lottery_meta WHERE k IN ('paused','deadline','start_at')")}
+        "SELECT k,v FROM lottery_meta WHERE k IN ('paused','deadline','start_at','spin_start_at','spin_deadline')")}
     ctrl = {"paused": meta.get("paused") == "1",
-            "startAt": meta.get("start_at"), "deadline": meta.get("deadline")}
+            "startAt": meta.get("start_at"), "deadline": meta.get("deadline"),
+            "spinStartAt": meta.get("spin_start_at"), "spinDeadline": meta.get("spin_deadline")}
     now = datetime.now(BJT)
     signup = None
     if ctrl["paused"]:
@@ -621,7 +622,13 @@ def _lottery_controls(conn):
         signup = "报名尚未开始，敬请期待"
     elif ctrl["deadline"] and now >= datetime.fromisoformat(ctrl["deadline"]):
         signup = "报名已截止"
-    spin = "活动已暂停，请稍后再来" if ctrl["paused"] else None
+    spin = None
+    if ctrl["paused"]:
+        spin = "活动已暂停，请稍后再来"
+    elif ctrl["spinStartAt"] and now < datetime.fromisoformat(ctrl["spinStartAt"]):
+        spin = "抽奖尚未开始，敬请期待"
+    elif ctrl["spinDeadline"] and now >= datetime.fromisoformat(ctrl["spinDeadline"]):
+        spin = "抽奖已截止"
     return ctrl, signup, spin
 
 
@@ -667,7 +674,9 @@ def lottery_state(uid):
         "spinCount": spin_cnt,
         "paused": ctrl["paused"],      # 站长暂停活动（前端锁定上传/抽奖）
         "startAt": ctrl["startAt"],    # 报名开始时间（None=立即开放，未到点服务端拦截报名）
-        "deadline": ctrl["deadline"],  # 报名截止时间（None=未设，到点服务端拦截报名；抽奖不受影响）
+        "deadline": ctrl["deadline"],  # 报名截止时间（None=未设，到点服务端拦截报名）
+        "spinStartAt": ctrl["spinStartAt"],    # 抽奖开始时间（None=立即开放，与报名窗口独立）
+        "spinDeadline": ctrl["spinDeadline"],  # 抽奖截止时间（None=未设，与报名窗口独立）
         "prizes": [{"amount": a, "prob": p} for a, p in LOTTERY_PRIZES],
         "results": [{"nickname": r["nickname"], "amount": r["amount"], "at": r["spun_at"]} for r in spins],
         "me": me,
@@ -801,9 +810,9 @@ def lottery_set_budget(uid, limit):
     return {"ok": True, "limit": limit}, None, 200
 
 
-def lottery_set_controls(uid, paused, deadline, start_at=None):
-    """站长报名窗口：paused 全局暂停；start_at 报名未到点锁；deadline 报名到点锁（均 None=清除）。
-    抽奖不受报名窗口限制（仅 paused 可停）。"""
+def lottery_set_controls(uid, paused, deadline, start_at=None, spin_start_at=None, spin_deadline=None):
+    """站长双窗口：paused 全局暂停；start_at/deadline 报名窗口；spin_start_at/spin_deadline 抽奖窗口。
+    两窗口互不影响（均 None=清除）。"""
     with _db_lock, db() as conn:
         if not _is_site_admin(conn, uid):
             return None, "仅站长可操作活动开关", 403
@@ -811,15 +820,18 @@ def lottery_set_controls(uid, paused, deadline, start_at=None):
             conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES ('paused','1')")
         else:
             conn.execute("DELETE FROM lottery_meta WHERE k='paused'")
-        for key, val in (("deadline", deadline), ("start_at", start_at)):
+        for key, val in (("deadline", deadline), ("start_at", start_at),
+                         ("spin_start_at", spin_start_at), ("spin_deadline", spin_deadline)):
             if val is None:
                 conn.execute("DELETE FROM lottery_meta WHERE k=?", (key,))
             else:
                 conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES (?,?)", (key, val))
         _audit(conn, uid, "活动设置",
                ("已暂停" if paused else "进行中")
-               + " · 报名开始 " + (start_at or "立即") + " · 报名截止 " + (deadline or "未设"))
-    return {"ok": True, "paused": paused, "deadline": deadline, "startAt": start_at}, None, 200
+               + " · 报名开始 " + (start_at or "立即") + " · 报名截止 " + (deadline or "未设")
+               + " · 抽奖开始 " + (spin_start_at or "立即") + " · 抽奖截止 " + (spin_deadline or "未设"))
+    return {"ok": True, "paused": paused, "deadline": deadline, "startAt": start_at,
+            "spinStartAt": spin_start_at, "spinDeadline": spin_deadline}, None, 200
 
 
 def lottery_set_paid(uid, target_uid, paid):
@@ -1218,7 +1230,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(401, {"error": "未登入"})
                 return
             times = {}
-            for field in ("deadline", "startAt"):
+            for field in ("deadline", "startAt", "spinStartAt", "spinDeadline"):
                 raw = payload.get(field)
                 if raw is None or raw == "":
                     times[field] = None
@@ -1232,12 +1244,17 @@ class Handler(BaseHTTPRequestHandler):
                     d = d.replace(tzinfo=BJT)  # 无时区按北京时间
                 times[field] = d
             if times["deadline"] and times["startAt"] and times["startAt"] >= times["deadline"]:
-                self._json(400, {"error": "开始时间须早于截止时间"})
+                self._json(400, {"error": "报名开始须早于报名截止"})
+                return
+            if times["spinDeadline"] and times["spinStartAt"] and times["spinStartAt"] >= times["spinDeadline"]:
+                self._json(400, {"error": "抽奖开始须早于抽奖截止"})
                 return
             data, err, code = lottery_set_controls(
                 uid, bool(payload.get("paused")),
                 times["deadline"].isoformat() if times["deadline"] else None,
-                times["startAt"].isoformat() if times["startAt"] else None)
+                times["startAt"].isoformat() if times["startAt"] else None,
+                times["spinStartAt"].isoformat() if times["spinStartAt"] else None,
+                times["spinDeadline"].isoformat() if times["spinDeadline"] else None)
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:
