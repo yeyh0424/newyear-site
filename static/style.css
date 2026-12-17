@@ -637,6 +637,28 @@ body.loading #ownerName2, body.loading #treeId {
 .prize-row:focus-visible { outline: 2px solid #d9a93c; outline-offset: -2px; }
 /* 五轮③：中奖榜手气王 */
 .lr-star { font-weight: 700; color: #8f1d22; }
+/* 六轮②：我的抽奖旅程时间线 */
+.prize-journey {
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+  list-style: none; margin: 12px 0 4px; padding: 0;
+}
+.prize-journey li {
+  font-size: 13px; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgba(184, 134, 11, .35); position: relative;
+}
+.prize-journey li + li::before {
+  content: "→"; position: absolute; left: -11px; top: 50%;
+  transform: translateY(-50%); color: rgba(184, 134, 11, .7); font-size: 11px;
+}
+.prize-journey .pj-done { background: rgba(247, 201, 72, .22); color: #7e181d; font-weight: 600; }
+.prize-journey .pj-wait { background: rgba(255, 255, 255, .35); color: #7a2a1a; }
+/* 六轮③：跑马灯昵称哈希彩色头像点 */
+.wt-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border-radius: 50%; margin-right: 5px;
+  color: #fff; font-size: 11px; font-style: normal; font-weight: 700;
+  vertical-align: -4px; border: 1px solid rgba(255, 233, 184, .55);
+}
 .prize-chip {
   display: inline-block; width: 12px; height: 12px; border-radius: 3px;
   margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(126, 24, 29, .4);

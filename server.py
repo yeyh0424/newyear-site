@@ -604,13 +604,14 @@ def lottery_state(uid):
                 entered = conn.execute(
                     "SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)
                 ).fetchone() is not None
-                sp = conn.execute("SELECT amount FROM lottery_spins WHERE user_id=?", (uid,)).fetchone()
+                sp = conn.execute("SELECT amount,paid_at FROM lottery_spins WHERE user_id=?", (uid,)).fetchone()
                 me = {
                     "nickname": u["nickname"],
                     "hasQr": u["alipay_qr"] is not None,
                     "entered": entered,
                     "spun": sp is not None,
                     "amount": sp["amount"] if sp else None,
+                    "paidAt": sp["paid_at"] if sp else None,  # 仅本人可见自己的返款状态
                     "isAdmin": bool(u["is_admin"]),
                 }
     return {

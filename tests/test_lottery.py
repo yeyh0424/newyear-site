@@ -195,6 +195,7 @@ def main():
         s, b, _ = req("GET", "/api/lottery", cookie=ckB)
         check("me-spun", b["me"]["spun"] is True and b["me"]["amount"] == amtB
               and b["me"].get("nickname") and b["spinCount"] == 1, b)
+        check("me-paid-null", "paidAt" in b["me"] and b["me"]["paidAt"] is None, b)
         s, b, _ = spin(ckB)
         check("respin-409", s == 409, (s, b))
         s, b, _ = req("DELETE", "/api/lottery/entry", cookie=ckB)
@@ -261,6 +262,11 @@ def main():
         check("lottery-js-round4", s == 200 and "spinBlur" in js and "hoverBand" in js
               and "bandOf" in js and "lr-star" in js and "aria-busy" in js
               and "手气超过" in js and "prize-row-active" in js, s)
+        check("lottery-page-round5", "prize-journey" in html and "pjPay" in html
+              and "pj-done" in html and "待站长返款" in html)
+        check("lottery-js-round5", s == 200 and "IntersectionObserver" in js
+              and "wheelVisible" in js and "wt-dot" in js and "paidAt" in js
+              and "站长已返款" in js and "30000" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
@@ -290,6 +296,11 @@ def main():
         check("paid-none-400", s == 400, (s, b))
         s, b, _ = paid(ckA, uidB)
         check("paid-ok", s == 200 and b.get("paidAt"), (s, b))
+        # 六轮②：自己的 me 可见 paidAt，他人 me 不可见
+        s, b, _ = req("GET", "/api/lottery", cookie=ckB)
+        s2, b2, _ = req("GET", "/api/lottery", cookie=ckC)
+        check("me-paid-self", bool(b["me"].get("paidAt")) and b["me"]["amount"] == amtB
+              and b2["me"]["paidAt"] is None, (b, b2))
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
         parts = {p["uid"]: p for p in b.get("participants", [])}
         check("paid-in-ledger", bool(parts[uidB]["paidAt"]) and parts[uidC]["paidAt"] is None, b)

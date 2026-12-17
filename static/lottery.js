@@ -458,11 +458,19 @@
     const ticker = $("winnerTicker"), track = $("wtTrack");
     if (state.results.length) {
       track.textContent = "";
-      const items = state.results.slice(0, 20).map(r => "🎉 " + r.nickname + " 抽中 ¥" + r.amount);
+      const items = state.results.slice(0, 20);
       for (let copy = 0; copy < 2; copy++) {
-        for (const t of items) {
+        for (const r of items) {
           const sp = document.createElement("span");
-          sp.textContent = t;
+          // 昵称哈希彩色头像点（同昵称跨会话颜色稳定）
+          const dot = document.createElement("i");
+          dot.className = "wt-dot";
+          let h = 0;
+          for (const ch of r.nickname) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+          dot.style.background = "hsl(" + (h % 360) + ", 62%, 46%)";
+          dot.textContent = r.nickname.charAt(0);
+          sp.appendChild(dot);
+          sp.appendChild(document.createTextNode("🎉 " + r.nickname + " 抽中 ¥" + r.amount));
           track.appendChild(sp);
         }
       }
@@ -482,6 +490,10 @@
     if (me && me.spun) {
       $("myAmount").textContent = "¥" + me.amount;
       paintLuck(me.amount, "luckFill2", "luckText2");
+      // 抽奖旅程第三步：返款状态（仅本人 me.paidAt）
+      const pay = $("pjPay");
+      pay.textContent = me.paidAt ? "✅ 已到账" : "⏳ 待站长返款";
+      pay.className = me.paidAt ? "pj-done" : "pj-wait";
     }
     // 概率公示表
     const tb = $("prizeTable").querySelector("tbody");
@@ -784,12 +796,17 @@
   }
   if (!REDUCED) scheduleBurst();
 
-  /* 待机缓转：已解锁未抽时转盘缓慢自转营造期待（reduce/隐藏/已抽即停） */
+  /* 待机缓转：已解锁未抽时转盘缓慢自转营造期待（reduce/隐藏/已抽/离屏即停省电） */
+  let wheelVisible = true;
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(es => { wheelVisible = es[0].isIntersecting; }, { threshold: 0.05 })
+      .observe($("wheelWrap"));
+  }
   let lastIdle = performance.now();
   (function idleFrame(now) {
     const dt = Math.min(100, now - lastIdle);
     lastIdle = now;
-    if (!REDUCED && !spinning && !document.hidden && state && state.me && state.me.entered && !state.me.spun) {
+    if (!REDUCED && !spinning && !document.hidden && wheelVisible && state && state.me && state.me.entered && !state.me.spun) {
       rotation = (rotation + dt * 0.00008) % (Math.PI * 2);
       draw();
     }
@@ -801,6 +818,31 @@
       .then(j => { state = j; render(); })
       .catch(err => { statusEl.textContent = err.message; });
   }
+
+  /* 实时中奖播报：30s 轻量轮询；页面隐藏/旋转中跳过，diff 新中奖 toast+轻音，返款翻转即时提示 */
+  setInterval(() => {
+    if (document.hidden || spinning) return;
+    api("/api/lottery").then(j => {
+      let changed = true;
+      if (state) {
+        const key = r => r.nickname + "|" + r.amount + "|" + r.at;
+        const seen = new Set(state.results.map(key));
+        const fresh = j.results.filter(r => !seen.has(key(r)));
+        if (fresh.length) {
+          const r = fresh[0];
+          toast("🎉 " + r.nickname + " 抽中 ¥" + r.amount + (fresh.length > 1 ? "（等 " + fresh.length + " 人）" : ""));
+          blip(1047, 0.15, "triangle", 0.08);
+        }
+        if (j.me && j.me.paidAt && state.me && state.me.spun && !state.me.paidAt) {
+          toast("💸 站长已返款，请留意支付宝到账", 4200);
+        }
+        changed = fresh.length > 0 || j.entryCount !== state.entryCount
+          || JSON.stringify(j.me) !== JSON.stringify(state.me);
+      }
+      state = j;
+      if (changed) render();  // 无变化不重绘，避免跑马灯每 30s 跳回起点
+    }).catch(() => {});
+  }, 30000);
 
   /* 选图 / 拖入 / 粘贴即预览；上传走 base64 JSON（与站点其余 API 同形） */
   let dataUrl = null;
