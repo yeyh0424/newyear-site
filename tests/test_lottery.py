@@ -116,7 +116,7 @@ def main():
         s, b, _ = req("GET", "/api/lottery")
         check("anon-state", s == 200 and b["me"] is None and b["entryCount"] == 0
               and b["spinCount"] == 0 and b["results"] == []
-              and b["paused"] is False and b["deadline"] is None, (s, b))
+              and b["paused"] is False and b["deadline"] is None and b["startAt"] is None, (s, b))
         probs = {p["amount"]: p["prob"] for p in b["prizes"]}
         check("prize-table", probs == {100: 0.01, 50: 0.06, 20: 0.23, 10: 0.25, 5: 0.45}, probs)
 
@@ -281,7 +281,8 @@ def main():
         check("lottery-page-round6", "lotteryNotice" in html)
         check("lottery-js-round6", s == 200 and "activityClosed" in js
               and "lotteryNotice" in js and "已暂停" in js and "已截止" in js
-              and "报名截止" in js, s)
+              and "报名截止" in js and "notStarted" in js and "尚未开始" in js
+              and "startAt" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
@@ -294,6 +295,7 @@ def main():
               and "noindex" in body and "__V__" not in body
               and "laBudget" in body and "budLimit" in body and "budBanner" in body
               and "laControls" in body and "pauseBtn" in body and "deadlineInput" in body
+              and "startInput" in body and "startSave" in body
               and "laAudit" in body and "laCopyUnpaid" in body, s)
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
@@ -303,6 +305,7 @@ def main():
               and "/api/lottery/budget" in js
               and "renderControls" in js and "renderAudit" in js and "saveControls" in js
               and "/api/lottery/controls" in js and "laCopyUnpaid" in js
+              and "startSave" in js and "curStart" in js
               and "freshEntry" in js and "30000" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
@@ -351,10 +354,10 @@ def main():
         check("budget-clear-ok", s == 200 and b.get("limit") is None
               and b2["budget"]["limit"] is None, (b, b2.get("budget")))
 
-        # 控制①：活动开关 + 报名截止（仅站长；服务端拦截报名/抽奖）
-        def setctl(cookie, paused, deadline):
+        # 控制①④：活动开关 + 开始/截止时间（仅站长；服务端拦截报名/抽奖）
+        def setctl(cookie, paused, deadline, start=None):
             return req("POST", "/api/lottery/controls",
-                       {"paused": paused, "deadline": deadline}, cookie=cookie)
+                       {"paused": paused, "deadline": deadline, "startAt": start}, cookie=cookie)
 
         s, b, _ = setctl(None, True, None)
         check("controls-anon-401", s == 401, (s, b))
@@ -382,9 +385,28 @@ def main():
         check("controls-clear-ok", s == 200 and b.get("paused") is False
               and b.get("deadline") is None, (s, b))
 
+        # 控制④：活动开始时间（未到点锁，到点自动开放；开始须早于截止）
+        s, b, _ = setctl(ckA, False, None, "2027-06-01T00:00")
+        check("controls-start-ok", s == 200 and (b.get("startAt") or "").startswith("2027-06-01T00:00"), (s, b))
+        s, b, _ = req("GET", "/api/lottery")
+        check("start-public", (b.get("startAt") or "").startswith("2027-06-01T00:00"), b)
+        s, b, _ = upload(ckE, PNG, ip="10.9.3.3")
+        check("start-upload-403", s == 403 and "尚未开始" in b.get("error", ""), (s, b))
+        s, b, _ = spin(ckE)  # 未开始拦截先于「须先报名」
+        check("start-spin-403", s == 403 and "尚未开始" in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, "2027-01-01T00:00", "2027-06-01T00:00")
+        check("start-after-deadline-400", s == 400, (s, b))
+        s, b, _ = setctl(ckA, False, None, "2020-01-01T00:00")  # 过去开始 → 开放
+        s, b, _ = spin(ckE)
+        check("past-start-open", s == 403 and "报名" in b.get("error", "")
+              and "尚未开始" not in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, None, None)
+        check("start-clear-ok", s == 200 and b.get("startAt") is None, (s, b))
+
         # 控制③：审计日志（打标/撤销/预算/开关均记录；仅站长可见）
         s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
-        check("controls-admin-shape", b.get("controls") == {"paused": False, "deadline": None}, b.get("controls"))
+        check("controls-admin-shape", b.get("controls") == {"paused": False, "startAt": None, "deadline": None},
+              b.get("controls"))
         acts = [a["action"] for a in b.get("audit", [])]
         check("audit-records", all(x in acts for x in
               ("标记返款", "撤销返款", "设置预算上限", "清除预算上限", "活动设置")), acts)

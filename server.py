@@ -607,17 +607,20 @@ def pick_prize():
 
 
 def _lottery_controls(conn):
-    """活动开关与报名截止（lottery_meta）；返回 (paused, deadline, 拦截原因|None)。"""
+    """活动开关/开始/截止（lottery_meta）；返回 (controls dict, 拦截原因|None)。"""
     meta = {r["k"]: r["v"] for r in conn.execute(
-        "SELECT k,v FROM lottery_meta WHERE k IN ('paused','deadline')")}
-    paused = meta.get("paused") == "1"
-    deadline = meta.get("deadline")
+        "SELECT k,v FROM lottery_meta WHERE k IN ('paused','deadline','start_at')")}
+    ctrl = {"paused": meta.get("paused") == "1",
+            "startAt": meta.get("start_at"), "deadline": meta.get("deadline")}
+    now = datetime.now(BJT)
     reason = None
-    if paused:
+    if ctrl["paused"]:
         reason = "活动已暂停，请稍后再来"
-    elif deadline and datetime.now(BJT) >= datetime.fromisoformat(deadline):
+    elif ctrl["startAt"] and now < datetime.fromisoformat(ctrl["startAt"]):
+        reason = "活动尚未开始，敬请期待"
+    elif ctrl["deadline"] and now >= datetime.fromisoformat(ctrl["deadline"]):
         reason = "报名与抽奖已截止"
-    return paused, deadline, reason
+    return ctrl, reason
 
 
 def _audit(conn, uid, action, detail=""):
@@ -633,7 +636,7 @@ def _audit(conn, uid, action, detail=""):
 def lottery_state(uid):
     """公开状态 + 登入者个人状态；收款码文件绝不出现在公开响应里。"""
     with _db_lock, db() as conn:
-        paused, deadline, _ = _lottery_controls(conn)
+        ctrl, _ = _lottery_controls(conn)
         cnt = conn.execute("SELECT COUNT(*) c FROM lottery_entries").fetchone()["c"]
         spins = conn.execute(
             "SELECT s.user_id,s.amount,s.spun_at,u.nickname FROM lottery_spins s"
@@ -660,8 +663,9 @@ def lottery_state(uid):
     return {
         "entryCount": cnt,
         "spinCount": spin_cnt,
-        "paused": paused,          # 站长暂停活动（前端锁定上传/抽奖）
-        "deadline": deadline,      # 报名截止时间（None=未设，到点服务端拦截）
+        "paused": ctrl["paused"],      # 站长暂停活动（前端锁定上传/抽奖）
+        "startAt": ctrl["startAt"],    # 活动开始时间（None=立即开放，未到点服务端拦截）
+        "deadline": ctrl["deadline"],  # 报名截止时间（None=未设，到点服务端拦截）
         "prizes": [{"amount": a, "prob": p} for a, p in LOTTERY_PRIZES],
         "results": [{"nickname": r["nickname"], "amount": r["amount"], "at": r["spun_at"]} for r in spins],
         "me": me,
@@ -682,7 +686,7 @@ def lottery_upload(uid, image):
     if not ext:
         return None, "文件内容不是有效图片", 400
     with _db_lock, db() as conn:
-        _, _, closed = _lottery_controls(conn)
+        _, closed = _lottery_controls(conn)
         if closed:
             return None, closed, 403
         if conn.execute("SELECT 1 FROM lottery_spins WHERE user_id=?", (uid,)).fetchone():
@@ -724,7 +728,7 @@ def lottery_withdraw(uid):
 def lottery_spin(uid):
     """转盘抽奖：须已上传收款码报名，每人一次，金额由服务端加权随机定死。"""
     with _db_lock, db() as conn:
-        _, _, closed = _lottery_controls(conn)
+        _, closed = _lottery_controls(conn)
         if closed:
             return None, closed, 403
         if not conn.execute("SELECT 1 FROM lottery_entries WHERE user_id=?", (uid,)).fetchone():
@@ -747,7 +751,7 @@ def lottery_admin_list(uid):
             " LEFT JOIN lottery_spins s ON s.user_id=e.user_id ORDER BY e.created_at"
         ).fetchall()
         lim = conn.execute("SELECT v FROM lottery_meta WHERE k='budget_limit'").fetchone()
-        paused, deadline, _ = _lottery_controls(conn)
+        ctrl, _ = _lottery_controls(conn)
         audit = conn.execute(
             "SELECT at,actor,action,detail FROM lottery_audit ORDER BY id DESC LIMIT 50"
         ).fetchall()
@@ -774,7 +778,7 @@ def lottery_admin_list(uid):
             "unpaid": sum(r["amount"] or 0 for r in rows if r["amount"] is not None and not r["paid_at"]),
             "limit": float(lim["v"]) if lim else None,  # 站长设置的预算上限（None=未设）
         },
-        "controls": {"paused": paused, "deadline": deadline},
+        "controls": ctrl,
         "audit": [{"at": a["at"], "actor": a["actor"], "action": a["action"], "detail": a["detail"]}
                   for a in audit],
     }, None, 200
@@ -795,8 +799,8 @@ def lottery_set_budget(uid, limit):
     return {"ok": True, "limit": limit}, None, 200
 
 
-def lottery_set_controls(uid, paused, deadline):
-    """站长活动开关：paused 暂停报名/抽奖；deadline（None=清除）到点自动锁。"""
+def lottery_set_controls(uid, paused, deadline, start_at=None):
+    """站长活动窗口：paused 暂停；start_at 未到点锁；deadline 到点锁（均 None=清除）。"""
     with _db_lock, db() as conn:
         if not _is_site_admin(conn, uid):
             return None, "仅站长可操作活动开关", 403
@@ -804,13 +808,15 @@ def lottery_set_controls(uid, paused, deadline):
             conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES ('paused','1')")
         else:
             conn.execute("DELETE FROM lottery_meta WHERE k='paused'")
-        if deadline is None:
-            conn.execute("DELETE FROM lottery_meta WHERE k='deadline'")
-        else:
-            conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES ('deadline',?)", (deadline,))
+        for key, val in (("deadline", deadline), ("start_at", start_at)):
+            if val is None:
+                conn.execute("DELETE FROM lottery_meta WHERE k=?", (key,))
+            else:
+                conn.execute("INSERT OR REPLACE INTO lottery_meta (k,v) VALUES (?,?)", (key, val))
         _audit(conn, uid, "活动设置",
-               ("已暂停" if paused else "进行中") + " · 截止 " + (deadline or "未设"))
-    return {"ok": True, "paused": paused, "deadline": deadline}, None, 200
+               ("已暂停" if paused else "进行中")
+               + " · 开始 " + (start_at or "立即") + " · 截止 " + (deadline or "未设"))
+    return {"ok": True, "paused": paused, "deadline": deadline, "startAt": start_at}, None, 200
 
 
 def lottery_set_paid(uid, target_uid, paid):
@@ -1208,19 +1214,27 @@ class Handler(BaseHTTPRequestHandler):
             if uid is None:
                 self._json(401, {"error": "未登入"})
                 return
-            raw = payload.get("deadline")
-            if raw is None or raw == "":
-                deadline = None
-            else:
+            times = {}
+            for field in ("deadline", "startAt"):
+                raw = payload.get(field)
+                if raw is None or raw == "":
+                    times[field] = None
+                    continue
                 try:
                     d = datetime.fromisoformat(str(raw))
                 except ValueError:
-                    self._json(400, {"error": "截止时间格式无效（如 2026-12-31T23:59）"})
+                    self._json(400, {"error": "时间格式无效（如 2026-12-31T23:59）"})
                     return
                 if d.tzinfo is None:
                     d = d.replace(tzinfo=BJT)  # 无时区按北京时间
-                deadline = d.isoformat()
-            data, err, code = lottery_set_controls(uid, bool(payload.get("paused")), deadline)
+                times[field] = d
+            if times["deadline"] and times["startAt"] and times["startAt"] >= times["deadline"]:
+                self._json(400, {"error": "开始时间须早于截止时间"})
+                return
+            data, err, code = lottery_set_controls(
+                uid, bool(payload.get("paused")),
+                times["deadline"].isoformat() if times["deadline"] else None,
+                times["startAt"].isoformat() if times["startAt"] else None)
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:
