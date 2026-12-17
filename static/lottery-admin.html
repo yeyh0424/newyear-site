@@ -37,6 +37,21 @@
       <p id="budBanner" class="la-budget-banner" hidden></p>
     </section>
 
+    <section class="la-controls" id="laControls" aria-label="活动开关">
+      <div class="la-controls-row">
+        <button type="button" id="pauseBtn" class="btn-ghost la-btn" aria-pressed="false">⏸ 暂停活动</button>
+        <span id="ctrlState" class="la-ctrl-state">进行中</span>
+      </div>
+      <div class="la-controls-row">
+        <label class="la-budget-label">报名截止
+          <input type="datetime-local" id="deadlineInput" aria-label="报名截止时间（北京时间）">
+        </label>
+        <button type="button" id="deadlineSave" class="btn-ghost la-btn">保存截止</button>
+        <button type="button" id="deadlineClear" class="btn-ghost la-btn">清除</button>
+      </div>
+      <p class="la-ctrl-note">暂停/截止后服务端拒绝报名与抽奖（已抽奖金不受影响，仍可打标返款）；截止按北京时间。</p>
+    </section>
+
     <section class="la-toolbar">
       <div class="la-tabs" role="tablist" aria-label="筛选">
         <button type="button" class="picked" data-filter="all">全部</button>
@@ -56,6 +71,7 @@
       </select>
       <button type="button" id="laRefresh" class="btn-ghost la-btn">🔄 刷新</button>
       <button type="button" id="laExport" class="btn-ghost la-btn">📄 导出 CSV</button>
+      <button type="button" id="laCopyUnpaid" class="btn-ghost la-btn">📋 复制待返款清单</button>
     </section>
 
     <div id="laGrid" class="la-grid"></div>
@@ -68,6 +84,12 @@
         <tbody></tbody>
       </table>
     </section>
+
+    <details class="la-audit" id="laAudit">
+      <summary>🧾 操作审计（最近 50 条）</summary>
+      <ul id="laAuditList" class="la-audit-list"></ul>
+      <p id="laAuditEmpty" class="create-note" hidden>暂无站长操作记录。</p>
+    </details>
 
     <div class="auth-links">
       <a href="/lottery">← 回转盘页</a>

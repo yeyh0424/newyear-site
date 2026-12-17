@@ -5,6 +5,9 @@
   const statusEl = $("laStatus");
   let participants = [];
   let budget = null;
+  let controls = { paused: false, deadline: null };
+  let audit = [];
+  let lastJson = "";
   let filter = "all";
   let keyword = "";
   let sortBy = "time";
@@ -122,6 +125,85 @@
     saveBudget(n);
   });
   $("budClear").addEventListener("click", () => { $("budLimit").value = ""; saveBudget(null); });
+
+  /* ---- 活动开关 + 报名截止（服务端拦截，这里只是站长遥控器） ---- */
+  function renderControls() {
+    const btn = $("pauseBtn");
+    btn.textContent = controls.paused ? "▶ 恢复活动" : "⏸ 暂停活动";
+    btn.setAttribute("aria-pressed", String(controls.paused));
+    const closedByTime = controls.deadline && Date.now() >= Date.parse(controls.deadline);
+    const st = $("ctrlState");
+    st.textContent = controls.paused ? "⏸ 已暂停" : (closedByTime ? "⏰ 已截止" : "🟢 进行中");
+    st.className = "la-ctrl-state " + (controls.paused || closedByTime ? "la-ctrl-off" : "la-ctrl-on");
+    if (document.activeElement !== $("deadlineInput")) {
+      $("deadlineInput").value = controls.deadline ? controls.deadline.slice(0, 16) : "";
+    }
+  }
+  function saveControls(paused, deadline, msg) {
+    api("/api/lottery/controls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paused: paused, deadline: deadline }),
+    })
+      .then(() => { toast(msg); load(); })
+      .catch(err => toast(err.message, 3200));
+  }
+  $("pauseBtn").addEventListener("click", () => {
+    if (!controls.paused && !confirm("确定暂停活动？报名与抽奖将被服务端拒绝（已抽奖金不受影响）。")) return;
+    saveControls(!controls.paused, controls.deadline ? controls.deadline.slice(0, 16) : null,
+      controls.paused ? "▶ 活动已恢复" : "⏸ 活动已暂停");
+  });
+  $("deadlineSave").addEventListener("click", () => {
+    const v = $("deadlineInput").value;
+    if (!v) { toast("请先选择截止时间"); return; }
+    saveControls(controls.paused, v, "⏰ 报名截止已设为 " + v.replace("T", " "));
+  });
+  $("deadlineClear").addEventListener("click", () => {
+    $("deadlineInput").value = "";
+    saveControls(controls.paused, null, "已清除截止时间");
+  });
+
+  /* ---- 操作审计（最近 50 条，仅站长可见） ---- */
+  function renderAudit() {
+    const ul = $("laAuditList");
+    ul.textContent = "";
+    $("laAuditEmpty").hidden = !!audit.length;
+    for (const a of audit) {
+      const li = document.createElement("li");
+      const t = document.createElement("small");
+      t.textContent = fmtTime(a.at);
+      const b = document.createElement("b");
+      b.textContent = a.action;
+      li.appendChild(t);
+      li.appendChild(document.createTextNode(" " + a.actor + " "));
+      li.appendChild(b);
+      if (a.detail) li.appendChild(document.createTextNode(" · " + a.detail));
+      ul.appendChild(li);
+    }
+  }
+
+  /* ---- 复制待返款清单：昵称 ¥金额 逐行，照着支付宝逐个转账 ---- */
+  function fallbackCopy(text, done) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败，请手动选择"); }
+    ta.remove();
+  }
+  $("laCopyUnpaid").addEventListener("click", () => {
+    const unpaid = participants.filter(p => p.amount != null && !p.paidAt);
+    if (!unpaid.length) { toast("当前没有待返款记录"); return; }
+    const total = unpaid.reduce((s, p) => s + p.amount, 0);
+    const text = unpaid.map(p => p.nickname + " ¥" + p.amount).join("\n")
+      + "\n合计 " + unpaid.length + " 笔 ¥" + total;
+    const done = () => toast("📋 已复制 " + unpaid.length + " 笔待返款（合计 ¥" + total + "）");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+      fallbackCopy(text, done);
+    }
+  });
 
   /* ---- 卡片网格 ---- */
   function visible() {
@@ -276,20 +358,49 @@
   $("laSort").addEventListener("change", () => { sortBy = $("laSort").value; renderGrid(); });
   $("laRefresh").addEventListener("click", load);
 
+  function apply(j) {
+    participants = j.participants || [];
+    budget = j.budget || null;
+    controls = j.controls || { paused: false, deadline: null };
+    audit = j.audit || [];
+    renderStats();
+    renderBudget();
+    renderControls();
+    renderAudit();
+    renderGrid();
+  }
+
   function load() {
     statusEl.textContent = "加载中…";
     api("/api/lottery/admin")
-      .then(j => {
-        participants = j.participants || [];
-        budget = j.budget || null;
-        renderStats();
-        renderBudget();
-        renderGrid();
-      })
+      .then(j => { lastJson = JSON.stringify(j); apply(j); })
       .catch(err => {
         statusEl.textContent = err.message + "（本页仅站长可见，请从转盘页登入站长帐号）";
       });
   }
 
   load();
+
+  /* 实时台账：30s 轮询，无变化不重绘；新报名/新中奖 toast 提示（页面隐藏跳过） */
+  setInterval(() => {
+    if (document.hidden) return;
+    api("/api/lottery/admin").then(j => {
+      const s = JSON.stringify(j);
+      if (s === lastJson) return;
+      const prev = new Map(participants.map(p => [p.uid, p]));
+      const freshEntry = (j.participants || []).filter(p => !prev.has(p.uid));
+      const freshSpin = (j.participants || []).filter(p => {
+        const o = prev.get(p.uid);
+        return o && o.amount == null && p.amount != null;
+      });
+      lastJson = s;
+      apply(j);
+      if (freshEntry.length) {
+        toast("🆕 " + freshEntry[0].nickname + " 报名了" + (freshEntry.length > 1 ? "（等 " + freshEntry.length + " 人）" : ""));
+      } else if (freshSpin.length) {
+        toast("🎡 " + freshSpin[0].nickname + " 抽中 ¥" + freshSpin[0].amount
+          + (freshSpin.length > 1 ? "（等 " + freshSpin.length + " 人）" : ""));
+      }
+    }).catch(() => {});
+  }, 30000);
 })();

@@ -451,9 +451,26 @@
 
   let state = null;
 
+  /* 活动开关/截止时间（服务端同样拦截，这里只做呈现与提前锁定） */
+  function activityClosed() {
+    return !!(state && (state.paused || (state.deadline && Date.now() >= Date.parse(state.deadline))));
+  }
+
   function render() {
     const me = state.me;
     statusEl.textContent = "已有 " + state.entryCount + " 人报名 · " + state.spinCount + " 人已抽中奖金";
+    // 活动暂停/截止提示（未到截止时预告截止时间）
+    const closed = activityClosed();
+    const notice = $("lotteryNotice");
+    if (closed) {
+      notice.textContent = state.paused ? "⏸ 活动已暂停，请稍后再来" : "⏰ 报名与抽奖已截止，感谢参与！";
+      notice.hidden = false;
+    } else if (state.deadline) {
+      notice.textContent = "⏳ 报名截止：" + state.deadline.slice(0, 16).replace("T", " ") + "（北京时间）";
+      notice.hidden = false;
+    } else {
+      notice.hidden = true;
+    }
     // 中奖跑马灯（内容双份无缝循环，悬停暂停，reduce 静帧）
     const ticker = $("winnerTicker"), track = $("wtTrack");
     if (state.results.length) {
@@ -483,10 +500,14 @@
       ticker.hidden = true;
     }
     $("loginHint").hidden = !!me;
-    $("uploadBox").hidden = !me || me.entered;
+    $("uploadBox").hidden = !me || me.entered || closed;
     $("wheelBox").hidden = !me || !me.entered || me.spun;
     $("myPrizeBox").hidden = !me || !me.spun;
     $("adminBox").hidden = !me || !me.isAdmin;
+    if (!spinning) {
+      $("spinBtn").disabled = closed;
+      $("spinBtn").textContent = closed ? (state.paused ? "已暂停" : "已截止") : "抽奖";
+    }
     if (me && me.spun) {
       $("myAmount").textContent = "¥" + me.amount;
       paintLuck(me.amount, "luckFill2", "luckText2");
@@ -806,7 +827,8 @@
   (function idleFrame(now) {
     const dt = Math.min(100, now - lastIdle);
     lastIdle = now;
-    if (!REDUCED && !spinning && !document.hidden && wheelVisible && state && state.me && state.me.entered && !state.me.spun) {
+    if (!REDUCED && !spinning && !document.hidden && wheelVisible && !activityClosed()
+        && state && state.me && state.me.entered && !state.me.spun) {
       rotation = (rotation + dt * 0.00008) % (Math.PI * 2);
       draw();
     }
@@ -837,10 +859,12 @@
           toast("💸 站长已返款，请留意支付宝到账", 4200);
         }
         changed = fresh.length > 0 || j.entryCount !== state.entryCount
-          || JSON.stringify(j.me) !== JSON.stringify(state.me);
+          || JSON.stringify(j.me) !== JSON.stringify(state.me)
+          || j.paused !== state.paused || j.deadline !== state.deadline;
       }
+      const wasClosed = activityClosed();
       state = j;
-      if (changed) render();  // 无变化不重绘，避免跑马灯每 30s 跳回起点
+      if (changed || activityClosed() !== wasClosed) render();  // 无变化不重绘，避免跑马灯每 30s 跳回起点
     }).catch(() => {});
   }, 30000);
 
@@ -915,6 +939,7 @@
 
   $("spinBtn").addEventListener("click", () => {
     if (spinning) return;
+    if (activityClosed()) { toast(state.paused ? "⏸ 活动已暂停，请稍后再来" : "⏰ 报名与抽奖已截止", 3200); return; }
     if (!confirm("每人只能抽一次，转完即定格。开始抽奖？")) return;
     $("spinBtn").disabled = true;
     $("spinBtn").textContent = "转动中…";

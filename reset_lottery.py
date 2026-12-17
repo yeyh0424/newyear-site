@@ -2,7 +2,8 @@
 """一键清空抽奖（活动正式上线前统一清场）。
 
 清空内容：全部报名（lottery_entries）+ 全部抽奖记录（lottery_spins）
-          + 所有帐号的收款码字段 + data/uploads/ 里的收款码图。
+          + 所有帐号的收款码字段 + data/uploads/ 里的收款码图
+          + 操作审计（lottery_audit）+ 活动设置（lottery_meta：预算上限/暂停/截止）。
 帐号、灯墙、祝福留言一律不动。
 
 安全设计：
@@ -52,6 +53,10 @@ def main():
             if "lottery_spins" in have else []
         qrs = [dict(r) for r in conn.execute(
             "SELECT id,nickname,alipay_qr,alipay_at FROM users WHERE alipay_qr IS NOT NULL")]
+        audit = [dict(r) for r in conn.execute("SELECT * FROM lottery_audit")] \
+            if "lottery_audit" in have else []
+        meta = [dict(r) for r in conn.execute("SELECT * FROM lottery_meta")] \
+            if "lottery_meta" in have else []
         files = sorted(f for f in os.listdir(UPLOADS) if f.startswith("alipay_")) \
             if os.path.isdir(UPLOADS) else []
 
@@ -76,7 +81,8 @@ def main():
         backup = os.path.join(DATA, "backups", "lottery-clear-%s" % stamp)
         os.makedirs(backup, exist_ok=True)
         snapshot = {"clearedAt": datetime.now(BJT).isoformat(),
-                    "entries": entries, "spins": spins, "userQrs": qrs}
+                    "entries": entries, "spins": spins, "userQrs": qrs,
+                    "audit": audit, "meta": meta}
         with open(os.path.join(backup, "snapshot.json"), "w", encoding="utf-8") as f:
             json.dump(snapshot, f, ensure_ascii=False, indent=2)
 
@@ -97,6 +103,10 @@ def main():
                 conn.execute("DELETE FROM lottery_entries")
             if "lottery_spins" in have:
                 conn.execute("DELETE FROM lottery_spins")
+            if "lottery_audit" in have:
+                conn.execute("DELETE FROM lottery_audit")
+            if "lottery_meta" in have:
+                conn.execute("DELETE FROM lottery_meta")  # 预算上限/暂停/截止一并归零
             ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
             if "alipay_sha" in ucols:
                 conn.execute("UPDATE users SET alipay_qr=NULL, alipay_at=NULL, alipay_sha=NULL")

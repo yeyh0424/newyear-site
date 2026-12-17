@@ -115,7 +115,8 @@ def main():
         # 匿名状态 + 概率公示
         s, b, _ = req("GET", "/api/lottery")
         check("anon-state", s == 200 and b["me"] is None and b["entryCount"] == 0
-              and b["spinCount"] == 0 and b["results"] == [], (s, b))
+              and b["spinCount"] == 0 and b["results"] == []
+              and b["paused"] is False and b["deadline"] is None, (s, b))
         probs = {p["amount"]: p["prob"] for p in b["prizes"]}
         check("prize-table", probs == {100: 0.01, 50: 0.06, 20: 0.23, 10: 0.25, 5: 0.45}, probs)
 
@@ -277,6 +278,10 @@ def main():
         check("lottery-js-round5", s == 200 and "IntersectionObserver" in js
               and "wheelVisible" in js and "wt-dot" in js and "paidAt" in js
               and "站长已返款" in js and "30000" in js, s)
+        check("lottery-page-round6", "lotteryNotice" in html)
+        check("lottery-js-round6", s == 200 and "activityClosed" in js
+              and "lotteryNotice" in js and "已暂停" in js and "已截止" in js
+              and "报名截止" in js, s)
 
         # 站长专属管理页：鉴权门 + 页面/脚本标记
         s, body, h = page("/lottery/admin")
@@ -287,13 +292,18 @@ def main():
         check("admin-page-ok", s == 200 and "laGrid" in body and "laStats" in body
               and "待返款金额" in body and "已返款" in body and "lottery-admin.js" in body
               and "noindex" in body and "__V__" not in body
-              and "laBudget" in body and "budLimit" in body and "budBanner" in body, s)
+              and "laBudget" in body and "budLimit" in body and "budBanner" in body
+              and "laControls" in body and "pauseBtn" in body and "deadlineInput" in body
+              and "laAudit" in body and "laCopyUnpaid" in body, s)
         s, b, _ = req("GET", "/lottery-admin.js")
         js = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("admin-js-ok", s == 200 and "renderGrid" in js and "csvCell" in js
               and "/api/lottery/qr/" in js and "markPaid" in js
               and "renderBudget" in js and "dupWith" in js and "la-dup" in js
-              and "/api/lottery/budget" in js, s)
+              and "/api/lottery/budget" in js
+              and "renderControls" in js and "renderAudit" in js and "saveControls" in js
+              and "/api/lottery/controls" in js and "laCopyUnpaid" in js
+              and "freshEntry" in js and "30000" in js, s)
 
         # 返款标记（站长台账操作：打标/撤销/鉴权/不泄漏公开）
         def paid(cookie, target, flag=True):
@@ -341,6 +351,48 @@ def main():
         check("budget-clear-ok", s == 200 and b.get("limit") is None
               and b2["budget"]["limit"] is None, (b, b2.get("budget")))
 
+        # 控制①：活动开关 + 报名截止（仅站长；服务端拦截报名/抽奖）
+        def setctl(cookie, paused, deadline):
+            return req("POST", "/api/lottery/controls",
+                       {"paused": paused, "deadline": deadline}, cookie=cookie)
+
+        s, b, _ = setctl(None, True, None)
+        check("controls-anon-401", s == 401, (s, b))
+        s, b, _ = setctl(ckB, True, None)
+        check("controls-peer-403", s == 403, (s, b))
+        s, b, _ = setctl(ckA, False, "not-a-date")
+        check("controls-bad-400", s == 400, (s, b))
+        s, b, _ = setctl(ckA, True, None)
+        check("controls-pause-ok", s == 200 and b.get("paused") is True, (s, b))
+        s, b, _ = req("GET", "/api/lottery")
+        check("controls-public", b["paused"] is True and b["deadline"] is None, b)
+        s, b, _ = upload(ckE, PNG, ip="10.9.3.1")
+        check("pause-upload-403", s == 403 and "暂停" in b.get("error", ""), (s, b))
+        s, b, _ = spin(ckD)  # D 已报名未抽
+        check("pause-spin-403", s == 403 and "暂停" in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, "2027-06-01T00:00")  # 恢复 + 未来截止
+        check("controls-deadline-ok", s == 200 and b.get("paused") is False
+              and (b.get("deadline") or "").startswith("2027-06-01T00:00"), (s, b))
+        s, b, _ = spin(ckD)
+        check("resume-spin-ok", s == 200 and b.get("amount") in AMOUNTS, (s, b))
+        s, b, _ = setctl(ckA, False, "2020-01-01T00:00")  # 过去截止 → 锁
+        s, b, _ = upload(ckE, PNG, ip="10.9.3.2")
+        check("deadline-upload-403", s == 403 and "截止" in b.get("error", ""), (s, b))
+        s, b, _ = setctl(ckA, False, None)
+        check("controls-clear-ok", s == 200 and b.get("paused") is False
+              and b.get("deadline") is None, (s, b))
+
+        # 控制③：审计日志（打标/撤销/预算/开关均记录；仅站长可见）
+        s, b, _ = req("GET", "/api/lottery/admin", cookie=ckA)
+        check("controls-admin-shape", b.get("controls") == {"paused": False, "deadline": None}, b.get("controls"))
+        acts = [a["action"] for a in b.get("audit", [])]
+        check("audit-records", all(x in acts for x in
+              ("标记返款", "撤销返款", "设置预算上限", "清除预算上限", "活动设置")), acts)
+        check("audit-detail", any(a["action"] == "标记返款" and "¥" in (a.get("detail") or "")
+                                  and a.get("actor") and a.get("at") for a in b["audit"]), b.get("audit"))
+        s, b, _ = req("GET", "/api/lottery")
+        check("audit-not-public", "audit" not in json.dumps(b) and "actor" not in json.dumps(b), b)
+
         # 一键清场脚本（仅在临时实例内跑，绝不触碰生产）
         shutil.copy(os.path.join(ROOT, "reset_lottery.py"), tmp)
         r = subprocess.run([sys.executable, "-X", "utf8", "reset_lottery.py", "--yes"],
@@ -351,9 +403,11 @@ def main():
             e = conn.execute("SELECT COUNT(*) FROM lottery_entries").fetchone()[0]
             sp = conn.execute("SELECT COUNT(*) FROM lottery_spins").fetchone()[0]
             q = conn.execute("SELECT COUNT(*) FROM users WHERE alipay_qr IS NOT NULL").fetchone()[0]
+            au = conn.execute("SELECT COUNT(*) FROM lottery_audit").fetchone()[0]
+            mt = conn.execute("SELECT COUNT(*) FROM lottery_meta").fetchone()[0]
         finally:
             conn.close()
-        check("reset-tables-empty", e == 0 and sp == 0 and q == 0, (e, sp, q))
+        check("reset-tables-empty", e == 0 and sp == 0 and q == 0 and au == 0 and mt == 0, (e, sp, q, au, mt))
         check("reset-files-archived", not os.listdir(os.path.join(tmp, "data", "uploads")))
         ok_arc = ok_snap = False
         backups = os.listdir(os.path.join(tmp, "data", "backups"))
@@ -362,7 +416,7 @@ def main():
             ok_arc = len(os.listdir(os.path.join(bdir, "uploads"))) == 4
             with open(os.path.join(bdir, "snapshot.json"), encoding="utf-8") as f:
                 snap = json.load(f)
-            ok_snap = len(snap["entries"]) == 4 and len(snap["spins"]) == 3
+            ok_snap = len(snap["entries"]) == 4 and len(snap["spins"]) == 4
         check("reset-backup", ok_arc and ok_snap, backups)
         s, b, _ = req("GET", "/api/lottery")
         check("reset-state-zero", s == 200 and b["entryCount"] == 0
