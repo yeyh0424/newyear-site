@@ -62,6 +62,15 @@ UPLOAD_COOLDOWN = 10.0
 _last_upload = {}                   # ip -> monotonic
 LOTTERY_PRIZES = ((100, 0.01), (50, 0.06), (20, 0.23), (10, 0.25), (5, 0.45))  # 金额→概率，和为 1
 
+# 用户反馈：登入用户提交建议/问题，内容回传仅存本机数据库（feedback 表），
+# 仅站长（is_admin）会话可见，绝不出现在任何公开 API；站长可回复，用户在本人反馈页看到。
+FEEDBACK_COOLDOWN = 30.0     # 同 IP 提交间隔（秒）
+FEEDBACK_DAILY_MAX = 10      # 每帐号每日提交上限
+FEEDBACK_MAX = 2000          # 反馈内容字数上限
+FEEDBACK_REPLY_MAX = 1000    # 站长回复字数上限
+FEEDBACK_CATEGORIES = {"suggestion": "💡 建议", "bug": "🐞 问题", "other": "💬 其他"}
+_last_feedback = {}          # ip -> monotonic
+
 # 控制字符与双向覆盖字符（防昵称/留言视觉欺骗）；留言保留换行
 _BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
 
@@ -91,7 +100,8 @@ def prune_rate_tables():
         for table, ttl in ((_last_post, POST_COOLDOWN * 4),
                            (_last_create, CREATE_COOLDOWN * 4),
                            (_last_register, REGISTER_COOLDOWN * 4),
-                           (_last_upload, UPLOAD_COOLDOWN * 4)):
+                           (_last_upload, UPLOAD_COOLDOWN * 4),
+                           (_last_feedback, FEEDBACK_COOLDOWN * 4)):
             for ip in [k for k, v in table.items() if now - v > ttl]:
                 table.pop(ip, None)
         wt = time.time()
@@ -344,6 +354,18 @@ def init_db():
                 amount INTEGER NOT NULL,
                 spun_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                category TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                ip TEXT,
+                status TEXT NOT NULL DEFAULT 'open',
+                reply TEXT,
+                replied_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id);
             """
         )
         # 旧库迁移：users 补收款码/站长列
@@ -986,6 +1008,99 @@ def lottery_unlock(uid, target_uid):
     return {"ok": True, "uid": target_uid}, None, 200
 
 
+# ---------- 用户反馈（内容回传本机，仅站长可见） ----------
+
+def feedback_submit(uid, category, content, ip):
+    """提交反馈：只落本机数据库，绝不进公开响应；每帐号每日上限防灌水。"""
+    with _db_lock, db() as conn:
+        today = datetime.now(BJT).strftime("%Y-%m-%d")
+        cnt = conn.execute(
+            "SELECT COUNT(*) c FROM feedback WHERE user_id=? AND substr(created_at,1,10)=?",
+            (uid, today)).fetchone()["c"]
+        if cnt >= FEEDBACK_DAILY_MAX:
+            return None, "今日反馈已达上限（%d 条），请明天再来" % FEEDBACK_DAILY_MAX, 429
+        now = datetime.now(BJT).isoformat()
+        cur = conn.execute(
+            "INSERT INTO feedback (user_id,category,content,created_at,ip) VALUES (?,?,?,?,?)",
+            (uid, category, content, now, ip))
+        fid = cur.lastrowid
+    return {"ok": True, "id": fid}, None, 200
+
+
+def feedback_mine(uid):
+    """仅返回本人反馈（含站长回复）；绝不含他人内容，也不回传 IP。"""
+    with _db_lock, db() as conn:
+        rows = conn.execute(
+            "SELECT id,category,content,created_at,status,reply,replied_at FROM feedback"
+            " WHERE user_id=? ORDER BY id DESC", (uid,)).fetchall()
+    return {"items": [
+        {"id": r["id"], "category": r["category"], "content": r["content"],
+         "createdAt": r["created_at"], "status": r["status"],
+         "reply": r["reply"], "repliedAt": r["replied_at"]} for r in rows]}, None, 200
+
+
+def feedback_admin_list(uid):
+    """站长台账：全部反馈 + 昵称/IP + 统计（仅站长会话可见）。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可查看用户反馈", 403
+        rows = conn.execute(
+            "SELECT f.id,f.user_id,u.nickname,f.category,f.content,f.created_at,f.ip,"
+            "f.status,f.reply,f.replied_at FROM feedback f"
+            " LEFT JOIN users u ON u.id=f.user_id ORDER BY f.id DESC").fetchall()
+        today = datetime.now(BJT).strftime("%Y-%m-%d")
+    return {
+        "items": [
+            {"id": r["id"], "uid": r["user_id"], "nickname": r["nickname"] or "（已删除帐号）",
+             "category": r["category"], "content": r["content"], "createdAt": r["created_at"],
+             "ip": r["ip"], "status": r["status"], "reply": r["reply"], "repliedAt": r["replied_at"]}
+            for r in rows],
+        "stats": {
+            "total": len(rows),
+            "open": sum(1 for r in rows if r["status"] == "open"),
+            "handled": sum(1 for r in rows if r["status"] == "handled"),
+            "today": sum(1 for r in rows if (r["created_at"] or "")[:10] == today),
+        },
+    }, None, 200
+
+
+def feedback_handle(uid, fid, status):
+    """站长标记已处理 / 恢复待处理（可反复纠错）。"""
+    if status not in ("open", "handled"):
+        return None, "状态无效", 400
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可处理反馈", 403
+        cur = conn.execute("UPDATE feedback SET status=? WHERE id=?", (status, fid))
+        if cur.rowcount == 0:
+            return None, "反馈不存在", 404
+    return {"ok": True, "id": fid, "status": status}, None, 200
+
+
+def feedback_reply(uid, fid, reply):
+    """站长回复反馈（自动标记已处理）；用户在本人反馈页看到回复。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可回复反馈", 403
+        if not conn.execute("SELECT 1 FROM feedback WHERE id=?", (fid,)).fetchone():
+            return None, "反馈不存在", 404
+        now = datetime.now(BJT).isoformat()
+        conn.execute("UPDATE feedback SET reply=?,replied_at=?,status='handled' WHERE id=?",
+                     (reply, now, fid))
+    return {"ok": True, "id": fid, "repliedAt": now}, None, 200
+
+
+def feedback_delete(uid, fid):
+    """站长删除反馈（不可恢复，前端须确认）。"""
+    with _db_lock, db() as conn:
+        if not _is_site_admin(conn, uid):
+            return None, "仅站长可删除反馈", 403
+        cur = conn.execute("DELETE FROM feedback WHERE id=?", (fid,))
+        if cur.rowcount == 0:
+            return None, "反馈不存在", 404
+    return {"ok": True}, None, 200
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "NewYearWall/1.0"
 
@@ -1097,6 +1212,18 @@ class Handler(BaseHTTPRequestHandler):
             data, err, code = lottery_admin_list(self._session_uid())
             self._json(code, data if err is None else {"error": err})
             return
+        if path == "/api/feedback/mine":
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            data, err, code = feedback_mine(uid)
+            self._json(code, data if err is None else {"error": err})
+            return
+        if path == "/api/feedback/admin":
+            data, err, code = feedback_admin_list(self._session_uid())
+            self._json(code, data if err is None else {"error": err})
+            return
         m = re.fullmatch(r"/api/lottery/qr/(\d+)", path)
         if m:
             # 收款码图仅站长可见（会话鉴权），按落盘文件头类型回传
@@ -1164,6 +1291,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._file("password.html")
             return
+        if path == "/feedback/admin":
+            # 站长专属反馈管理页：反馈内容仅存本机，非站长一律回反馈页
+            uid = self._session_uid()
+            with _db_lock, db() as conn:
+                ok = _is_site_admin(conn, uid)
+            if not ok:
+                self._send(302, "", extra={"Location": "/feedback"})
+                return
+            self._file("feedback-admin.html")
+            return
+        if path == "/feedback":
+            self._file("feedback.html")
+            return
         if path == "/lottery/admin":
             # 站长专属管理页：收款码大图 + 昵称 + 中奖金额；非站长一律回转盘页
             uid = self._session_uid()
@@ -1216,8 +1356,13 @@ class Handler(BaseHTTPRequestHandler):
         m_unlock = path == "/api/lottery/unlock"
         m_budget = path == "/api/lottery/budget"
         m_controls = path == "/api/lottery/controls"
+        m_feedback = path == "/api/feedback"
+        m_fb_handle = path == "/api/feedback/handle"
+        m_fb_reply = path == "/api/feedback/reply"
+        m_fb_delete = path == "/api/feedback/delete"
         if not (m or is_create or m_login or m_openall or m_rename or m_reg or m_alogin or m_pwd or m_logout
-                or m_upload or m_spin or m_paid or m_unlock or m_budget or m_controls):
+                or m_upload or m_spin or m_paid or m_unlock or m_budget or m_controls
+                or m_feedback or m_fb_handle or m_fb_reply or m_fb_delete):
             self._json(404, {"error": "not found"})
             return
         if m_logout:
@@ -1403,6 +1548,53 @@ class Handler(BaseHTTPRequestHandler):
                 times["startAt"].isoformat() if times["startAt"] else None,
                 times["spinStartAt"].isoformat() if times["spinStartAt"] else None,
                 times["spinDeadline"].isoformat() if times["spinDeadline"] else None)
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_feedback:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "请先登入再提交反馈"})
+                return
+            category = str(payload.get("category") or "")
+            if category not in FEEDBACK_CATEGORIES:
+                self._json(400, {"error": "请选择有效的反馈类别"})
+                return
+            content = payload.get("content")
+            if not isinstance(content, str):
+                self._json(400, {"error": "反馈内容须为文字"})
+                return
+            content = clean_text(content, keep_newline=True)
+            if not 1 <= len(content) <= FEEDBACK_MAX:
+                self._json(400, {"error": "反馈内容须为 1–%d 个字符" % FEEDBACK_MAX})
+                return
+            if now - _last_feedback.get(ip, -1e9) < FEEDBACK_COOLDOWN:
+                self._json(429, {"error": "提交太频繁啦，稍等片刻再试"})
+                return
+            data, err, code = feedback_submit(uid, category, content, ip)
+            if err is None:
+                _last_feedback[ip] = now
+            self._json(code, data if err is None else {"error": err})
+            return
+        if m_fb_handle or m_fb_reply or m_fb_delete:
+            uid = self._session_uid()
+            if uid is None:
+                self._json(401, {"error": "未登入"})
+                return
+            try:
+                fid = int(payload.get("id"))
+            except (TypeError, ValueError):
+                self._json(400, {"error": "反馈 id 无效"})
+                return
+            if m_fb_handle:
+                data, err, code = feedback_handle(uid, fid, str(payload.get("status") or ""))
+            elif m_fb_reply:
+                reply = clean_text(str(payload.get("reply") or ""), keep_newline=True)
+                if not 1 <= len(reply) <= FEEDBACK_REPLY_MAX:
+                    self._json(400, {"error": "回复须为 1–%d 个字符" % FEEDBACK_REPLY_MAX})
+                    return
+                data, err, code = feedback_reply(uid, fid, reply)
+            else:
+                data, err, code = feedback_delete(uid, fid)
             self._json(code, data if err is None else {"error": err})
             return
         if m_login:

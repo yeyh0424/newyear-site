@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>新年祝福 · 意见反馈</title>
+<meta name="description" content="向站长提交建议与问题，反馈内容回传站长本机，仅站长可见，回复会在我的反馈中显示。">
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card lottery-card">
+    <h1>💬 意见反馈</h1>
+    <p class="auth-sub">你的建议与问题会直接回传站长本机<br><b>仅站长可见</b>，不会公开显示</p>
+    <p id="fbStatus" class="lottery-status" aria-live="polite">加载中…</p>
+
+    <section id="loginHint" hidden>
+      <p class="create-note">提交反馈需要账号：先登入或注册，再写下你的建议或遇到的问题。</p>
+      <a class="btn-main auth-submit lottery-go" href="/">去登入 / 注册 →</a>
+    </section>
+
+    <section id="fbForm" hidden>
+      <label class="field">反馈类别
+        <select id="fbCategory" class="fb-select">
+          <option value="suggestion">💡 建议</option>
+          <option value="bug">🐞 问题</option>
+          <option value="other">💬 其他</option>
+        </select>
+      </label>
+      <label class="field">反馈内容
+        <textarea id="fbContent" rows="6" maxlength="2000" placeholder="说说你的建议，或遇到的问题（何时、哪个页面、什么现象）…"></textarea>
+      </label>
+      <p id="fbCounter" class="fb-counter">0 / 2000</p>
+      <button type="button" id="fbSubmit" class="btn-main auth-submit">提交反馈 📨</button>
+      <p class="create-note">反馈内容仅存储于站长本机数据库，仅站长可见；站长回复后会在下方「我的反馈」显示。每日最多提交 10 条。</p>
+    </section>
+
+    <section id="myListBox">
+      <h2 class="lottery-h2">📮 我的反馈</h2>
+      <div class="fb-refresh-row">
+        <button type="button" id="fbRefresh" class="btn-ghost la-btn">🔄 刷新</button>
+      </div>
+      <div id="fbList" class="fb-list" aria-live="polite"></div>
+      <p id="fbEmpty" class="create-note" hidden>还没有反馈记录。</p>
+    </section>
+
+    <section id="adminBox" hidden>
+      <h2 class="lottery-h2">🔑 站长入口</h2>
+      <a class="btn-main lottery-admin-link" href="/feedback/admin">进入反馈管理台（回复 · 处理 · 导出）→</a>
+    </section>
+
+    <div class="auth-links">
+      <a href="/">← 回灯墙</a>
+      <a href="/lottery">🎁 跨年抽奖</a>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/feedback.js?v=__V__"></script>
+</body>
+</html>

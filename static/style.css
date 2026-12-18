@@ -1023,6 +1023,54 @@ body.loading #ownerName2, body.loading #treeId {
   .envelope.open .env-letter { transform: translateY(-188px); }
   .env-letter { min-height: 210px; max-height: 240px; }
 }
+/* ---------- 用户反馈（用户页 + 站长管理台） ---------- */
+.fb-counter { margin: 6px 0 0; font-size: 12px; color: #9a7a6d; text-align: right; font-variant-numeric: tabular-nums; }
+.fb-list, .fb-grid { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.fb-item {
+  border: 1px solid #e4d5b8; border-radius: 12px; padding: 12px 14px;
+  background: linear-gradient(180deg, #fffdf7, #fdf6e6);
+  box-shadow: 0 2px 8px rgba(90, 20, 10, .08); text-align: left;
+}
+.fb-item-done { border-color: #b9cdb0; background: linear-gradient(180deg, #fbfdf8, #f2f7ec); }
+.fb-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fb-cat {
+  font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid #d9a93c; background: rgba(247, 201, 72, .22); color: #7a2a1a;
+}
+.fb-cat-bug { border-color: rgba(179, 36, 42, .55); background: rgba(179, 36, 42, .1); color: #8f1d22; }
+.fb-cat-other { border-color: #c9bda2; background: #f4efe2; color: #6b5a45; }
+.fb-status { font-size: 12px; color: #9a6b2f; font-weight: 700; }
+.fb-status-done { color: #2e6b34; }
+.fb-time { margin-left: auto; font-size: 11.5px; color: #9a7a6d; font-variant-numeric: tabular-nums; }
+.fb-content { margin: 8px 0 0; font-size: 14px; color: #4a2c1a; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.fb-reply {
+  margin-top: 10px; padding: 9px 12px; border-radius: 10px;
+  border: 1px dashed #d9a93c; background: rgba(247, 201, 72, .12);
+}
+.fb-reply b { font-size: 12.5px; color: #7a2a1a; }
+.fb-reply p { margin: 5px 0 0; font-size: 13.5px; color: #4a2c1a; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.fa-nick { font-size: 14.5px; color: #5c161d; }
+.fa-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fa-del-btn { border-color: rgba(179, 36, 42, .5); color: #8f1d22; }
+.fa-del-btn:hover:not(:disabled) { background: rgba(179, 36, 42, .12); }
+.fa-reply-box { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.fa-reply-box[hidden] { display: none; }
+.fa-reply-input {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px;
+  border: 1px solid #d8cdb4; border-radius: 10px; padding: 8px 10px;
+  font: inherit; font-size: 13.5px; color: #4a2c1a; background: #fffdf7;
+}
+.fa-reply-input:focus { outline: 2px solid #e0a53c; border-color: transparent; }
+.fa-reply-actions { display: flex; gap: 8px; }
+.fb-refresh-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+.fb-select {
+  width: 100%; box-sizing: border-box; margin-top: 6px; padding: 9px 10px;
+  border: 1px solid #d8cdb4; border-radius: 10px;
+  font: inherit; font-size: 14px; color: #4a2c1a; background: #fffdf7;
+}
+.fb-select:focus { outline: 2px solid #e0a53c; border-color: transparent; }
+.fa-cat-sel { width: auto; min-width: 120px; margin-top: 0; flex: 0 0 auto; }
+
 /* 系统「减少动态效果」：全部动画/过渡降为瞬时（烟花/孔明灯由 JS 另行停掉） */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

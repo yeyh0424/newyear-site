@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>新年祝福 · 反馈管理台</title>
+<link rel="stylesheet" href="/style.css?v=__V__">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💬</text></svg>">
+</head>
+<body>
+<div class="moon" aria-hidden="true"></div>
+<main class="auth-wrap">
+  <div class="auth-card la-card">
+    <h1>💬 用户反馈管理台</h1>
+    <p class="auth-sub">反馈内容回传本机数据库 · <b>本页仅站长可见</b><br>回复后用户会在「我的反馈」看到，绝不出现在任何公开接口</p>
+    <p id="faStatus" class="lottery-status" aria-live="polite">加载中…</p>
+
+    <section class="la-stats" id="faStats">
+      <div class="la-stat"><b id="statTotal">-</b><span>总反馈</span></div>
+      <div class="la-stat la-stat-gold"><b id="statOpen">-</b><span>待处理</span></div>
+      <div class="la-stat la-stat-paid"><b id="statHandled">-</b><span>已处理</span></div>
+      <div class="la-stat"><b id="statToday">-</b><span>今日新增</span></div>
+    </section>
+
+    <section class="la-toolbar">
+      <div class="la-tabs" role="tablist" aria-label="状态筛选">
+        <button type="button" class="picked" data-filter="all">全部</button>
+        <button type="button" data-filter="open">待处理</button>
+        <button type="button" data-filter="handled">已处理</button>
+      </div>
+      <select id="faCat" class="fb-select fa-cat-sel" aria-label="类别筛选">
+        <option value="">全部类别</option>
+        <option value="suggestion">💡 建议</option>
+        <option value="bug">🐞 问题</option>
+        <option value="other">💬 其他</option>
+      </select>
+      <input type="search" id="faSearch" class="la-search" placeholder="搜索昵称 / 内容…" aria-label="搜索反馈">
+    </section>
+    <section class="la-toolbar la-toolbar-2">
+      <select id="faSort" class="la-sort" aria-label="排序">
+        <option value="new">最新优先</option>
+        <option value="old">最早优先</option>
+      </select>
+      <button type="button" id="faRefresh" class="btn-ghost la-btn">🔄 刷新</button>
+      <button type="button" id="faExport" class="btn-ghost la-btn">📄 导出 CSV</button>
+    </section>
+
+    <div id="faGrid" class="fb-grid"></div>
+    <p id="faEmpty" class="create-note" hidden>还没有用户反馈。</p>
+
+    <div class="auth-links">
+      <a href="/feedback">← 回反馈页</a>
+      <a href="/">回灯墙</a>
+    </div>
+  </div>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/feedback-admin.js?v=__V__"></script>
+</body>
+</html>
