@@ -549,6 +549,8 @@
       pay.textContent = me.paidAt ? "✅ 已到账" : "⏳ 待站长返款";
       pay.className = me.paidAt ? "pj-done" : "pj-wait";
     }
+    renderReminder();
+    paintSpinCountdown();
     // 概率公示表
     const tb = $("prizeTable").querySelector("tbody");
     tb.textContent = "";
@@ -681,6 +683,170 @@
   }
   tickCountdown();
   setInterval(tickCountdown, 1000);
+
+  /* ---- 面向报名者/中奖者的提醒：个性化横幅 + 抽奖倒计时 + 浏览器通知(opt-in) + .ics 日历 ----
+     远程用户收不到本机桌面 toast（站点无邮件/短信/push），故提醒走三条可达渠道：
+     ① 回访时页内个性化横幅 ② opt-in 浏览器 Notification（页面开着时：抽奖开放/返款到账）
+     ③ 可下载 .ics 日历提醒（抽奖开放，由用户自己的日历 App 提前 15 分钟提醒）。
+     数据全部来自既有 /api/lottery（me/spinStartAt/spinDeadline），无服务端改动。 */
+  function fmtTime(iso) { return (iso || "").slice(0, 16).replace("T", " "); }
+  function fmtDur(ms) {
+    if (!(ms > 0)) return "00:00:00";
+    const days = Math.floor(ms / 86400000);
+    const hrs = String(Math.floor(ms % 86400000 / 3600000)).padStart(2, "0");
+    const mins = String(Math.floor(ms % 3600000 / 60000)).padStart(2, "0");
+    const secs = String(Math.floor(ms % 60000 / 1000)).padStart(2, "0");
+    return (days > 0 ? days + " 天 " : "") + hrs + ":" + mins + ":" + secs;
+  }
+
+  /* 个性化提醒横幅：按 me 状态给报名者/中奖者下一步指引（昵称不入横幅，杜绝注入） */
+  function setReminder(icon, msg, cls) {
+    const box = $("myReminder");
+    box.className = "my-reminder " + cls;
+    box.textContent = "";
+    const ic = document.createElement("span");
+    ic.className = "mr-icon"; ic.textContent = icon;
+    const tx = document.createElement("span");
+    tx.className = "mr-text"; tx.textContent = msg;
+    box.appendChild(ic); box.appendChild(tx);
+    box.hidden = false;
+  }
+  function renderReminder() {
+    const me = state.me;
+    const box = $("myReminder"), tools = $("reminderTools");
+    if (!me) { box.hidden = true; tools.hidden = true; return; }
+    tools.hidden = false;
+    // .ics 仅在抽奖尚未开放（有未来开始时间）时可下载
+    $("icsBtn").hidden = !(state.spinStartAt && Date.now() < Date.parse(state.spinStartAt));
+    if (me.locked) { box.hidden = true; return; }  // 锁盘公告已由 lotteryNotice 呈现
+    if (me.spun) {
+      if (me.paidAt) setReminder("✅", "奖金 ¥" + me.amount + " 已返款，请查收支付宝！感谢参与 🧧", "my-reminder-paid");
+      else setReminder("🎉", "你已中奖 ¥" + me.amount + "！站长将按你的收款码转账，请留意支付宝到账。", "my-reminder-win");
+    } else if (me.entered) {
+      if (state.paused) setReminder("⏸", "活动暂停中，你已报名，恢复后即可抽奖 🎡", "my-reminder-wait");
+      else if (spinNotStarted()) setReminder("✅", "你已报名！抽奖将于 " + fmtTime(state.spinStartAt) + " 开放（北京时间），到点回来转一次必中奖 🎡", "my-reminder-wait");
+      else if (spinOver()) setReminder("⏰", "抽奖已截止，你已报名但未能抽奖，感谢参与 🙏", "my-reminder-wait");
+      else setReminder("🎡", "抽奖已开放！你已报名，快来转一次（每人一次必中 ¥5–100）👇", "my-reminder-go");
+    } else {
+      if (signupClosed()) setReminder("📷", "报名已截止，下次早点来上传收款码哦 🙏", "my-reminder-wait");
+      else if (spinNotStarted()) setReminder("📷", "上传收款码即可报名，抽奖将于 " + fmtTime(state.spinStartAt) + " 开放 🎡", "my-reminder-go");
+      else setReminder("📷", "上传收款码即可报名，抽奖已开放，转一次必中奖 🎡", "my-reminder-go");
+    }
+  }
+
+  /* opt-in 浏览器通知：仅页面开着时可达（无 Service Worker/push），偏好持久化 */
+  const NOTIFY_KEY = "ny_lottery_notify";
+  const notifySupported = "Notification" in window;
+  const notifyBtn = $("notifyBtn");
+  let notifyOn = false;
+  try { notifyOn = localStorage.getItem(NOTIFY_KEY) === "1"; } catch (e) {}
+  function notify(title, body) {
+    if (!notifyOn || !notifySupported || Notification.permission !== "granted") return;
+    try {
+      const n = new Notification(title, { body: body, tag: "ny-lottery", renotify: true });
+      n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
+    } catch (e) {}
+  }
+  function paintNotifyBtn() {
+    if (!notifySupported) {
+      notifyBtn.textContent = "🔕 浏览器不支持提醒"; notifyBtn.disabled = true;
+      notifyBtn.setAttribute("aria-pressed", "false"); return;
+    }
+    if (Notification.permission === "denied") {
+      notifyBtn.textContent = "🔕 提醒被浏览器拒绝"; notifyBtn.disabled = true;
+      notifyBtn.setAttribute("aria-pressed", "false"); return;
+    }
+    notifyBtn.disabled = false;
+    const on = notifyOn && Notification.permission === "granted";
+    notifyBtn.textContent = on ? "🔔 提醒已开" : "🔔 开启提醒";
+    notifyBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  notifyBtn.addEventListener("click", () => {
+    if (!notifySupported) { toast("当前浏览器不支持桌面提醒，可改用 📅 日历提醒", 3600); return; }
+    if (Notification.permission === "denied") { toast("提醒权限已被拒绝，请在浏览器地址栏的站点设置中允许通知", 4200); return; }
+    if (notifyOn && Notification.permission === "granted") {
+      notifyOn = false; try { localStorage.setItem(NOTIFY_KEY, "0"); } catch (e) {}
+      paintNotifyBtn(); toast("已关闭抽奖提醒 🔕"); return;
+    }
+    const enable = () => {
+      notifyOn = true; try { localStorage.setItem(NOTIFY_KEY, "1"); } catch (e) {}
+      paintNotifyBtn();
+      toast("提醒已开启 🔔 抽奖开放/返款到账会通知你（请保持本页开着）", 4600);
+      notify("🔔 抽奖提醒已开启", "抽奖开放、奖金到账时会在桌面通知你（请保持本页开着）");
+    };
+    if (Notification.permission === "granted") { enable(); return; }
+    try {
+      const p = Notification.requestPermission();
+      if (p && p.then) p.then(perm => {
+        if (perm === "granted") enable();
+        else { paintNotifyBtn(); toast(perm === "denied" ? "提醒权限被拒绝，可改用 📅 日历提醒" : "未授权提醒，可改用 📅 日历提醒", 3600); }
+      }).catch(() => paintNotifyBtn());
+      else paintNotifyBtn();
+    } catch (e) { paintNotifyBtn(); }
+  });
+
+  /* 抽奖倒计时 + 到点开放提醒（1s tick 精确到秒；隐藏时只停 DOM 更新，开放检测仍跑） */
+  let spinWasNotStarted = null;
+  function onSpinOpen() {
+    notify("🎡 抽奖已开放！", "每人一次必中 ¥5–100，快来转一次！");
+    if (!document.hidden) { toast("🎡 抽奖已开放！快来转一次", 4200); blip(1047, 0.18, "triangle", 0.09); render(); }
+  }
+  function paintSpinCountdown() {
+    const el = $("spinCountdown");
+    if (!state) { el.hidden = true; return; }
+    if (spinNotStarted()) {
+      el.hidden = false;
+      el.textContent = "🎡 距抽奖开放还有 " + fmtDur(Date.parse(state.spinStartAt) - Date.now());
+    } else if (!spinOver() && !state.paused && state.spinDeadline) {
+      el.hidden = false;
+      el.textContent = "⏳ 距抽奖截止还有 " + fmtDur(Date.parse(state.spinDeadline) - Date.now());
+    } else { el.hidden = true; }
+  }
+  function tickSpin() {
+    if (!state) return;
+    const notStarted = spinNotStarted();
+    if (!document.hidden) paintSpinCountdown();
+    if (spinWasNotStarted === true && !notStarted && !state.paused) onSpinOpen();
+    spinWasNotStarted = notStarted;
+  }
+
+  /* 📅 .ics 抽奖日历提醒（镜像 app.js 拆信提醒：VEVENT + VALARM 提前 15 分钟，本机生成） */
+  $("icsBtn").addEventListener("click", () => {
+    if (!state || !state.spinStartAt) { toast("抽奖时间尚未设置，无法生成日历提醒"); return; }
+    const dt = new Date(state.spinStartAt);
+    if (isNaN(dt.getTime())) { toast("抽奖时间读取失败"); return; }
+    if (dt.getTime() <= Date.now()) { toast("抽奖已开放，直接来转即可 🎡"); return; }
+    const z = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const end = state.spinDeadline ? new Date(state.spinDeadline) : new Date(dt.getTime() + 3600000);
+    const ics = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//newyear-wall//lottery//CN",
+      "BEGIN:VEVENT",
+      "UID:lottery-spin-" + z(dt) + "@newyear.zzurvanaes.info",
+      "DTSTAMP:" + z(new Date()),
+      "DTSTART:" + z(dt),
+      "DTEND:" + z(end),
+      "SUMMARY:🎡 跨年转盘抽奖开放（每人一次必中 ¥5–100）",
+      "DESCRIPTION:上传支付宝收款码报名后转盘 → https://newyear.zzurvanaes.info/lottery",
+      "URL:https://newyear.zzurvanaes.info/lottery",
+      "BEGIN:VALARM", "TRIGGER:-PT15M", "ACTION:DISPLAY",
+      "DESCRIPTION:跨年转盘抽奖即将开放", "END:VALARM",
+      "END:VEVENT", "END:VCALENDAR",
+    ].join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    a.download = "跨年转盘抽奖提醒.ics";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("抽奖提醒已下载，导入日历即可 📅（提前 15 分钟提醒）", 3800);
+  });
+
+  paintNotifyBtn();
+  tickSpin();
+  setInterval(tickSpin, 1000);
+  /* 回到前台即刷新倒计时与横幅（隐藏期间轮询只更新数据不重绘） */
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { tickCountdown(); tickSpin(); if (state) render(); }
+  });
 
   /* ---- 中奖分享卡片：1080×1080 红金卡 + 离线 QR，本机生成不经服务端 ---- */
   function drawShareCard(amount, nick, pct) {
@@ -874,32 +1040,36 @@
       .catch(err => { statusEl.textContent = err.message; });
   }
 
-  /* 实时中奖播报：30s 轻量轮询；页面隐藏/旋转中跳过，diff 新中奖 toast+轻音，返款翻转即时提示 */
+  /* 实时中奖播报：30s 轻量轮询；旋转中跳过。页面隐藏时仍轮询（只更新数据+发桌面提醒，
+     不重绘/toast），回到前台由 visibilitychange 即时刷新；返款到账即使后台也通知本人 */
   setInterval(() => {
-    if (document.hidden || spinning) return;
+    if (spinning) return;
     api("/api/lottery").then(j => {
-      let changed = true;
+      let changed = true, paidFlip = false;
       if (state) {
         const key = r => r.nickname + "|" + r.amount + "|" + r.at;
         const seen = new Set(state.results.map(key));
         const fresh = j.results.filter(r => !seen.has(key(r)));
-        if (fresh.length) {
-          const r = fresh[0];
-          toast("🎉 " + r.nickname + " 抽中 ¥" + r.amount + (fresh.length > 1 ? "（等 " + fresh.length + " 人）" : ""));
-          blip(1047, 0.15, "triangle", 0.08);
-        }
-        if (j.me && j.me.paidAt && state.me && state.me.spun && !state.me.paidAt) {
-          toast("💸 站长已返款，请留意支付宝到账", 4200);
+        paidFlip = !!(j.me && j.me.paidAt && state.me && state.me.spun && !state.me.paidAt);
+        if (!document.hidden) {
+          if (fresh.length) {
+            const r = fresh[0];
+            toast("🎉 " + r.nickname + " 抽中 ¥" + r.amount + (fresh.length > 1 ? "（等 " + fresh.length + " 人）" : ""));
+            blip(1047, 0.15, "triangle", 0.08);
+          }
+          if (paidFlip) toast("💸 站长已返款，请留意支付宝到账", 4200);
         }
         changed = fresh.length > 0 || j.entryCount !== state.entryCount
           || JSON.stringify(j.me) !== JSON.stringify(state.me)
           || j.paused !== state.paused || j.deadline !== state.deadline || j.startAt !== state.startAt
           || j.spinStartAt !== state.spinStartAt || j.spinDeadline !== state.spinDeadline;
       }
+      // 桌面提醒（opt-in）：本人返款到账，页面在后台也通知
+      if (paidFlip) notify("💸 奖金已到账", "你的 ¥" + j.me.amount + " 奖金已返款，请查收支付宝！");
       const wasClosed = signupClosed(), wasSpin = spinBlocked();
       state = j;
-      // 无变化不重绘，避免跑马灯每 30s 跳回起点；窗口到点翻转即时刷新
-      if (changed || signupClosed() !== wasClosed || spinBlocked() !== wasSpin) render();
+      // 无变化不重绘，避免跑马灯每 30s 跳回起点；窗口到点翻转即时刷新；隐藏时不重绘
+      if (!document.hidden && (changed || signupClosed() !== wasClosed || spinBlocked() !== wasSpin)) render();
     }).catch(() => {});
   }, 30000);
 

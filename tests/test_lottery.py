@@ -294,6 +294,16 @@ def main():
         # 风控⑫：锁盘前端标记（locked 状态隐藏上传/转盘 + 锁定公告 + 按钮文案）
         check("lottery-js-lock", s == 200 and "function locked" in js and "转盘已锁定" in js
               and "已锁定" in js and "state.me.locked" in js, s)
+        # 面向报名者/中奖者的提醒：个性化横幅 + 抽奖倒计时 + 浏览器通知(opt-in) + .ics 日历
+        check("lottery-page-reminder", "myReminder" in html and "reminderTools" in html
+              and "notifyBtn" in html and "icsBtn" in html and "spinCountdown" in html)
+        check("lottery-js-reminder", s == 200 and "renderReminder" in js and "tickSpin" in js
+              and "fmtDur" in js and "onSpinOpen" in js and "paintNotifyBtn" in js
+              and "paintSpinCountdown" in js and "requestPermission" in js and "ny_lottery_notify" in js
+              and "距抽奖开放" in js and "你已报名" in js and "你已中奖" in js
+              and "visibilitychange" in js, s)
+        check("lottery-js-ics", s == 200 and "VCALENDAR" in js and "VALARM" in js
+              and "TRIGGER:-PT15M" in js and "抽奖提醒" in js and "spinStartAt" in js, s)
         s, b, _ = req("GET", "/jsqr.js")
         jq = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("jsqr-served", s == 200 and "jsQR" in jq and len(jq) > 100000, s)
