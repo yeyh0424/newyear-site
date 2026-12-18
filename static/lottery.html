@@ -12,6 +12,9 @@
 <meta property="og:site_name" content="新年祝福">
 <link rel="stylesheet" href="/style.css?v=__V__">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎡</text></svg>">
+<link rel="manifest" href="/lottery.webmanifest">
+<meta name="theme-color" content="#7e181d">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 </head>
 <body>
 <canvas id="lotteryFx" aria-hidden="true"></canvas>
@@ -23,6 +26,7 @@
     <p id="nyCountdown" class="lottery-countdown">🎆 距 2027 新年加载中…</p>
     <button type="button" id="soundBtn" class="sound-toggle" aria-pressed="true">🔊 音效开</button>
     <p id="lotteryStatus" class="lottery-status" aria-live="polite">加载中…</p>
+    <button type="button" id="retryBtn" class="reminder-btn retry-btn" hidden>🔄 重新加载</button>
     <div id="winnerTicker" class="winner-ticker" hidden><div class="wt-track" id="wtTrack"></div></div>
     <p id="lotteryNotice" class="lottery-notice" role="status" hidden></p>
 
@@ -31,7 +35,9 @@
     <div id="reminderTools" class="reminder-tools" hidden>
       <button type="button" id="notifyBtn" class="reminder-btn" aria-pressed="false">🔔 开启提醒</button>
       <button type="button" id="icsBtn" class="reminder-btn" hidden>📅 抽奖日历提醒</button>
+      <button type="button" id="icsSignupBtn" class="reminder-btn" hidden>📅 报名截止提醒</button>
     </div>
+    <p id="localTime" class="local-time" hidden></p>
 
     <section id="loginHint" hidden>
       <p class="create-note">参加抽奖需要账号：先登入或注册，再上传收款码解锁转盘。</p>

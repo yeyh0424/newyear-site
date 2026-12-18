@@ -296,6 +296,7 @@ MIME = {
     ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
 
@@ -1206,7 +1207,16 @@ class Handler(BaseHTTPRequestHandler):
                              "trees": trees})
             return
         if path == "/api/lottery":
-            self._json(200, lottery_state(self._session_uid()))
+            # 轮询省流：内容指纹 ETag + If-None-Match→304（含 me 故天然按用户区分）
+            body = json.dumps(lottery_state(self._session_uid()), ensure_ascii=False).encode("utf-8")
+            etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return
+            self._send(200, body, extra={"ETag": etag, "Cache-Control": "no-cache"})
             return
         if path == "/api/lottery/admin":
             data, err, code = lottery_admin_list(self._session_uid())
@@ -1700,8 +1710,8 @@ class Handler(BaseHTTPRequestHandler):
             body = f.read()
         ctype = MIME.get(ext, "application/octet-stream")
         extra = {}
-        if ext == ".html":
-            # HTML 不缓存，但注入资源指纹 ?v= 让 js/css 命中长缓存
+        if ext == ".html" or rel == "sw.js":
+            # HTML 不缓存，但注入资源指纹 ?v= 让 js/css 命中长缓存；SW 脚本同样注入版本号 keyed cache
             body = body.replace(b"__V__", (ASSET_VER or "dev").encode())
             if rel == "index.html":
                 title = og["title"] if og else "新年祝福 · 来挂个祝福吧"

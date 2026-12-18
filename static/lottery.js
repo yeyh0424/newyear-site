@@ -14,12 +14,25 @@
     t._timer = setTimeout(() => { t.hidden = true; }, ms || 2800);
   }
 
+  /* 时间基准对齐：用服务端 Date 响应头校准客户端时钟，倒计时/窗口谓词/到点开放统一走 serverNow()，
+     避免用户设备时钟偏差造成「页面显示已开放但服务端拦截」或反之（CF 边缘钟 NTP 校准）。 */
+  let clockOffset = 0;
+  function syncClock(r) {
+    const d = r.headers.get("Date");
+    if (d) { const t = Date.parse(d); if (!isNaN(t)) clockOffset = t - Date.now(); }
+  }
+  function serverNow() { return Date.now() + clockOffset; }
+  let lastETag = null, pollETag = null;   // 轮询省流：条件 GET 的 If-None-Match
+
   function api(path, opts) {
-    return fetch(path, opts).then(r => r.json().then(j => ({ ok: r.ok, j })))
-      .then(({ ok, j }) => {
-        if (!ok) throw new Error(j.error || "操作失败");
-        return j;
-      });
+    return fetch(path, opts).then(r => {
+      syncClock(r);
+      const et = r.headers.get("ETag"); if (et) lastETag = et;
+      return r.json().then(j => ({ ok: r.ok, j }));
+    }).then(({ ok, j }) => {
+      if (!ok) throw new Error(j.error || "操作失败");
+      return j;
+    });
   }
 
   /* ---- 音效：WebAudio 合成（零外部资源），可静音，偏好持久化 ---- */
@@ -181,6 +194,41 @@
     f.stroke();
   })();
 
+  /* 外圈+灯泡预绘到两张离屏 rim（灯泡明暗两相），旋转帧只 drawImage，
+     省去每帧 createRadialGradient 重建与 20 颗灯泡 arc（移动端高帧旋转省 CPU/GC） */
+  const rims = [0, 1].map(phase => {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = SIZE;
+    const g = cv.getContext("2d");
+    g.translate(C, C);
+    g.beginPath();
+    g.arc(0, 0, R_RIM, 0, Math.PI * 2);
+    const rim = g.createRadialGradient(0, -60, 120, 0, 0, R_RIM);
+    rim.addColorStop(0, "#f9d976");
+    rim.addColorStop(0.8, "#d9a93c");
+    rim.addColorStop(1, "#a8781c");
+    g.fillStyle = rim;
+    g.fill();
+    const BULBS = 20;
+    for (let i = 0; i < BULBS; i++) {
+      const a = -Math.PI / 2 + (i + 0.5) * (Math.PI * 2 / BULBS);
+      const x = Math.cos(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
+      const y = Math.sin(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
+      const lit = (i + phase) % 2 === 0;
+      g.beginPath();
+      g.arc(x, y, 8, 0, Math.PI * 2);
+      g.fillStyle = lit ? "#fff6d8" : "#b8860b";
+      g.fill();
+      if (lit) {
+        g.beginPath();
+        g.arc(x, y, 13, 0, Math.PI * 2);
+        g.fillStyle = "rgba(255,246,216,.28)";
+        g.fill();
+      }
+    }
+    return cv;
+  });
+
   function draw() {
     ctx.clearRect(0, 0, SIZE, SIZE);
     ctx.save();
@@ -193,15 +241,8 @@
       ctx.strokeStyle = "rgba(247,201,72," + (spinBlur * 0.35).toFixed(3) + ")";
       ctx.stroke();
     }
-    // 金色外圈
-    ctx.beginPath();
-    ctx.arc(0, 0, R_RIM, 0, Math.PI * 2);
-    const rim = ctx.createRadialGradient(0, -60, 120, 0, 0, R_RIM);
-    rim.addColorStop(0, "#f9d976");
-    rim.addColorStop(0.8, "#d9a93c");
-    rim.addColorStop(1, "#a8781c");
-    ctx.fillStyle = rim;
-    ctx.fill();
+    // 金色外圈+灯泡（离屏预绘两相，按 bulbPhase 取一张，省去每帧渐变重建）
+    ctx.drawImage(rims[bulbPhase], -C, -C);
     // 面盘（随 rotation 旋转）
     ctx.save();
     ctx.rotate(rotation);
@@ -255,24 +296,6 @@
     ctx.stroke();
     ctx.restore();
     ctx.restore();
-    // 圈上 20 颗灯泡（不随盘转，交替闪烁；与格数解耦）
-    const BULBS = 20;
-    for (let i = 0; i < BULBS; i++) {
-      const a = -Math.PI / 2 + (i + 0.5) * (Math.PI * 2 / BULBS);
-      const x = Math.cos(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
-      const y = Math.sin(a) * (R_FACE + (R_RIM - R_FACE) / 2 + 4);
-      const lit = (i + bulbPhase) % 2 === 0;
-      ctx.beginPath();
-      ctx.arc(x, y, 8, 0, Math.PI * 2);
-      ctx.fillStyle = lit ? "#fff6d8" : "#b8860b";
-      ctx.fill();
-      if (lit) {
-        ctx.beginPath();
-        ctx.arc(x, y, 13, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255,246,216,.28)";
-        ctx.fill();
-      }
-    }
     ctx.restore();
   }
 
@@ -453,17 +476,17 @@
 
   /* 报名/抽奖双窗口 + 暂停（服务端同样拦截，这里只做呈现与提前锁定） */
   function notStarted() {
-    return !!(state && state.startAt && Date.now() < Date.parse(state.startAt));
+    return !!(state && state.startAt && serverNow() < Date.parse(state.startAt));
   }
   function signupClosed() {
     return !!(state && (state.paused || notStarted()
-      || (state.deadline && Date.now() >= Date.parse(state.deadline))));
+      || (state.deadline && serverNow() >= Date.parse(state.deadline))));
   }
   function spinNotStarted() {
-    return !!(state && state.spinStartAt && Date.now() < Date.parse(state.spinStartAt));
+    return !!(state && state.spinStartAt && serverNow() < Date.parse(state.spinStartAt));
   }
   function spinOver() {
-    return !!(state && state.spinDeadline && Date.now() >= Date.parse(state.spinDeadline));
+    return !!(state && state.spinDeadline && serverNow() >= Date.parse(state.spinDeadline));
   }
   function spinBlocked() {
     return !!(state && (state.paused || spinNotStarted() || spinOver()));
@@ -551,6 +574,7 @@
     }
     renderReminder();
     paintSpinCountdown();
+    paintLocalTime();
     // 概率公示表
     const tb = $("prizeTable").querySelector("tbody");
     tb.textContent = "";
@@ -661,7 +685,7 @@
 
   function relTime(iso) {
     if (!iso) return "";
-    const d = Date.now() - new Date(iso).getTime();
+    const d = serverNow() - new Date(iso).getTime();
     if (d < 60000) return "刚刚";
     if (d < 3600000) return Math.floor(d / 60000) + " 分钟前";
     if (d < 86400000) return Math.floor(d / 3600000) + " 小时前";
@@ -673,7 +697,7 @@
   function tickCountdown() {
     if (document.hidden) return;
     const el = $("nyCountdown");
-    const d = NY_TARGET - Date.now();
+    const d = NY_TARGET - serverNow();
     if (d <= 0) { el.textContent = "🎊 2027 新年快乐！好运常伴"; return; }
     const days = Math.floor(d / 86400000);
     const hrs = String(Math.floor(d % 86400000 / 3600000)).padStart(2, "0");
@@ -716,8 +740,11 @@
     const box = $("myReminder"), tools = $("reminderTools");
     if (!me) { box.hidden = true; tools.hidden = true; return; }
     tools.hidden = false;
-    // .ics 仅在抽奖尚未开放（有未来开始时间）时可下载
-    $("icsBtn").hidden = !(state.spinStartAt && Date.now() < Date.parse(state.spinStartAt));
+    const now = serverNow();
+    // .ics 仅在对应时刻尚未来临时可下载：抽奖开放提醒 / 报名截止提醒（后者面向未报名者）
+    $("icsBtn").hidden = !(state.spinStartAt && now < Date.parse(state.spinStartAt));
+    $("icsSignupBtn").hidden = !(state.deadline && now < Date.parse(state.deadline)
+      && !me.entered && !me.locked && !signupClosed());
     if (me.locked) { box.hidden = true; return; }  // 锁盘公告已由 lotteryNotice 呈现
     if (me.spun) {
       if (me.paidAt) setReminder("✅", "奖金 ¥" + me.amount + " 已返款，请查收支付宝！感谢参与 🧧", "my-reminder-paid");
@@ -796,10 +823,10 @@
     if (!state) { el.hidden = true; return; }
     if (spinNotStarted()) {
       el.hidden = false;
-      el.textContent = "🎡 距抽奖开放还有 " + fmtDur(Date.parse(state.spinStartAt) - Date.now());
+      el.textContent = "🎡 距抽奖开放还有 " + fmtDur(Date.parse(state.spinStartAt) - serverNow());
     } else if (!spinOver() && !state.paused && state.spinDeadline) {
       el.hidden = false;
-      el.textContent = "⏳ 距抽奖截止还有 " + fmtDur(Date.parse(state.spinDeadline) - Date.now());
+      el.textContent = "⏳ 距抽奖截止还有 " + fmtDur(Date.parse(state.spinDeadline) - serverNow());
     } else { el.hidden = true; }
   }
   function tickSpin() {
@@ -815,7 +842,7 @@
     if (!state || !state.spinStartAt) { toast("抽奖时间尚未设置，无法生成日历提醒"); return; }
     const dt = new Date(state.spinStartAt);
     if (isNaN(dt.getTime())) { toast("抽奖时间读取失败"); return; }
-    if (dt.getTime() <= Date.now()) { toast("抽奖已开放，直接来转即可 🎡"); return; }
+    if (dt.getTime() <= serverNow()) { toast("抽奖已开放，直接来转即可 🎡"); return; }
     const z = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
     const end = state.spinDeadline ? new Date(state.spinDeadline) : new Date(dt.getTime() + 3600000);
     const ics = [
@@ -840,6 +867,58 @@
     toast("抽奖提醒已下载，导入日历即可 📅（提前 15 分钟提醒）", 3800);
   });
 
+  /* 📅 报名截止日历提醒（面向未报名者：截止前 1 小时提醒，别错过报名） */
+  $("icsSignupBtn").addEventListener("click", () => {
+    if (!state || !state.deadline) { toast("报名截止时间尚未设置，无法生成日历提醒"); return; }
+    const dt = new Date(state.deadline);
+    if (isNaN(dt.getTime())) { toast("报名截止时间读取失败"); return; }
+    if (dt.getTime() <= serverNow()) { toast("报名已截止，下次早点来哦 🙏"); return; }
+    const z = d => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+    const start = new Date(dt.getTime() - 3600000);
+    const ics = [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//newyear-wall//lottery//CN",
+      "BEGIN:VEVENT",
+      "UID:lottery-signup-" + z(dt) + "@newyear.zzurvanaes.info",
+      "DTSTAMP:" + z(new Date()),
+      "DTSTART:" + z(start),
+      "DTEND:" + z(dt),
+      "SUMMARY:📷 跨年转盘报名即将截止（上传收款码报名）",
+      "DESCRIPTION:报名截止 " + fmtTime(state.deadline) + " 北京时间 → https://newyear.zzurvanaes.info/lottery",
+      "URL:https://newyear.zzurvanaes.info/lottery",
+      "BEGIN:VALARM", "TRIGGER:-PT1H", "ACTION:DISPLAY",
+      "DESCRIPTION:跨年转盘报名即将截止，尽快上传收款码", "END:VALARM",
+      "END:VEVENT", "END:VCALENDAR",
+    ].join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    a.download = "跨年转盘报名截止提醒.ics";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("报名截止提醒已下载，导入日历即可 📅（提前 1 小时提醒）", 3800);
+  });
+
+  /* 本地时间换算：把抽奖开放/报名截止时刻按用户设备时区显示一行（海外用户友好） */
+  function paintLocalTime() {
+    const el = $("localTime");
+    if (!state) { el.hidden = true; return; }
+    const fmt = iso => {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return null;
+      try {
+        return d.toLocaleString(undefined, {
+          month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+          timeZoneName: "short"
+        });
+      } catch (e) { return d.toLocaleString(); }
+    };
+    const parts = [];
+    if (state.spinStartAt && spinNotStarted()) { const s = fmt(state.spinStartAt); if (s) parts.push("抽奖开放 " + s); }
+    if (state.deadline && !signupClosed()) { const s = fmt(state.deadline); if (s) parts.push("报名截止 " + s); }
+    if (!parts.length) { el.hidden = true; return; }
+    el.textContent = "🌐 你的本地时间：" + parts.join(" · ");
+    el.hidden = false;
+  }
+
   paintNotifyBtn();
   tickSpin();
   setInterval(tickSpin, 1000);
@@ -847,6 +926,14 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) { tickCountdown(); tickSpin(); if (state) render(); }
   });
+
+  /* PWA：可安装到主屏（回访率＝页内提醒主渠道）；SW 仅缓存 lottery 外壳，/api/ 绝不缓存，其余透传 */
+  if ("serviceWorker" in navigator &&
+      (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    });
+  }
 
   /* ---- 中奖分享卡片：1080×1080 红金卡 + 离线 QR，本机生成不经服务端 ---- */
   function drawShareCard(amount, nick, pct) {
@@ -1036,15 +1123,26 @@
 
   function load() {
     api("/api/lottery")
-      .then(j => { state = j; render(); })
-      .catch(err => { statusEl.textContent = err.message; });
+      .then(j => { state = j; pollETag = lastETag; $("retryBtn").hidden = true; render(); })
+      .catch(err => { statusEl.textContent = err.message; $("retryBtn").hidden = false; });
   }
+  $("retryBtn").addEventListener("click", () => {
+    $("retryBtn").hidden = true; statusEl.textContent = "重新加载中…"; load();
+  });
 
   /* 实时中奖播报：30s 轻量轮询；旋转中跳过。页面隐藏时仍轮询（只更新数据+发桌面提醒，
      不重绘/toast），回到前台由 visibilitychange 即时刷新；返款到账即使后台也通知本人 */
   setInterval(() => {
     if (spinning) return;
-    api("/api/lottery").then(j => {
+    // 条件 GET：带 If-None-Match，服务端无变化回 304（省带宽省 DB）；304 直接跳过
+    const headers = pollETag ? { "If-None-Match": pollETag } : {};
+    fetch("/api/lottery", { headers, cache: "no-store" }).then(r => {
+      syncClock(r);
+      if (r.status === 304) return null;
+      const et = r.headers.get("ETag"); if (et) pollETag = et;
+      return r.json();
+    }).then(j => {
+      if (!j) return;   // 304 无变化
       let changed = true, paidFlip = false;
       if (state) {
         const key = r => r.nickname + "|" + r.amount + "|" + r.at;

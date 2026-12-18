@@ -304,6 +304,55 @@ def main():
               and "visibilitychange" in js, s)
         check("lottery-js-ics", s == 200 and "VCALENDAR" in js and "VALARM" in js
               and "TRIGGER:-PT15M" in js and "抽奖提醒" in js and "spinStartAt" in js, s)
+        # 优化①：时间基准对齐（Date 头校准 serverNow，谓词/倒计时统一）
+        check("lottery-js-servernow", s == 200 and "serverNow" in js and "clockOffset" in js
+              and "syncClock" in js and 'r.headers.get("Date")' in js, s)
+        # 优化③：轮询省流（条件 GET If-None-Match + 304 跳过）+ 服务端 ETag/304 实测
+        check("lottery-js-etag", s == 200 and "If-None-Match" in js and "pollETag" in js
+              and "304" in js and 'cache: "no-store"' in js, s)
+        s1, b1, h1 = req("GET", "/api/lottery")
+        etag = h1.get("ETag")
+        check("lottery-api-etag", s1 == 200 and bool(etag)
+              and h1.get("Cache-Control") == "no-cache", (s1, etag, h1.get("Cache-Control")))
+        if etag:
+            s2, b2, h2 = req("GET", "/api/lottery", headers={"If-None-Match": etag})
+            check("lottery-api-304", s2 == 304, s2)
+        else:
+            check("lottery-api-304", False, "no etag")
+        # 优化②：报名截止 .ics + 本地时间 + 重试 + PWA 注册标记
+        check("lottery-page-tools2", "icsSignupBtn" in html and "localTime" in html
+              and "retryBtn" in html and 'rel="manifest"' in html
+              and "lottery.webmanifest" in html and "theme-color" in html
+              and "apple-touch-icon" in html)
+        check("lottery-js-ics2", s == 200 and "icsSignupBtn" in js and "报名截止提醒" in js
+              and "TRIGGER:-PT1H" in js and "lottery-signup-" in js, s)
+        check("lottery-js-localtime", s == 200 and "paintLocalTime" in js
+              and "toLocaleString" in js and "timeZoneName" in js and "你的本地时间" in js, s)
+        check("lottery-js-retry", s == 200 and "retryBtn" in js and "重新加载中" in js, s)
+        check("lottery-js-swreg", s == 200 and "serviceWorker" in js
+              and 'register("/sw.js"' in js, s)
+        # 优化④：外圈+灯泡离屏 rim（每帧 drawImage，省渐变重建）
+        check("lottery-js-rim", s == 200 and "const rims" in js
+              and "drawImage(rims[bulbPhase]" in js, s)
+        # PWA：manifest / SW / 图标 实际可服务
+        sm, bm, hm = req("GET", "/lottery.webmanifest")
+        icons = bm.get("icons", []) if isinstance(bm, dict) else []
+        check("pwa-manifest", sm == 200
+              and hm.get("Content-Type", "").startswith("application/manifest+json")
+              and bm.get("start_url") == "/lottery" and bm.get("display") == "standalone"
+              and any(i.get("sizes") == "192x192" for i in icons)
+              and any(i.get("sizes") == "512x512" for i in icons)
+              and any(i.get("purpose") == "maskable" for i in icons), (sm, hm.get("Content-Type")))
+        ss, bs, hs = req("GET", "/sw.js")
+        sw = bs.get("__raw", b"").decode() if isinstance(bs.get("__raw"), bytes) else ""
+        check("pwa-sw", ss == 200 and "__V__" not in sw and "addEventListener" in sw
+              and "caches" in sw and '"/api/"' in sw and "ny-lottery-" in sw
+              and "skipWaiting" in sw, ss)
+        for nm in ("icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"):
+            si, bi, hi = req("GET", "/" + nm)
+            raw = bi.get("__raw", b"") if isinstance(bi, dict) else b""
+            check("pwa-icon-" + nm, si == 200 and hi.get("Content-Type") == "image/png"
+                  and raw[:8] == b"\x89PNG\r\n\x1a\n", (si, nm))
         s, b, _ = req("GET", "/jsqr.js")
         jq = b.get("__raw", b"").decode() if isinstance(b.get("__raw"), bytes) else ""
         check("jsqr-served", s == 200 and "jsQR" in jq and len(jq) > 100000, s)

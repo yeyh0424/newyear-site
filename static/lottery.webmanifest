@@ -1,0 +1,19 @@
+{
+  "name": "新年祝福 · 跨年幸运转盘",
+  "short_name": "跨年转盘",
+  "description": "2027 跨年幸运转盘：每人一次必中 ¥5–¥100，上传支付宝收款码即可参加，站长按码转账。",
+  "id": "/lottery",
+  "start_url": "/lottery",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c0508",
+  "theme_color": "#7e181d",
+  "lang": "zh-CN",
+  "categories": ["entertainment", "lifestyle"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

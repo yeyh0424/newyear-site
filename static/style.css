@@ -728,6 +728,14 @@ body.loading #ownerName2, body.loading #treeId {
 .reminder-btn:disabled { opacity: .55; cursor: not-allowed; }
 .spin-countdown { display: block; margin: 8px auto 0; }
 .spin-countdown[hidden] { display: none; }
+/* 加载失败重试 + 本地时间换算行（海外用户友好） */
+.retry-btn { display: block; margin: 8px auto 0; }
+.retry-btn[hidden] { display: none; }
+.local-time {
+  margin: 6px auto 0; max-width: 440px; text-align: center;
+  font-size: 12px; color: #8a6a3a; opacity: .92;
+}
+.local-time[hidden] { display: none; }
 /* 站长活动开关区 */
 .la-controls {
   margin: 12px 0; padding: 10px 14px; border-radius: 12px;
